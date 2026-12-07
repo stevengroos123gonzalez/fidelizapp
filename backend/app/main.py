@@ -1,0 +1,717 @@
+import os
+import re
+import math
+import time
+import secrets
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import httpx
+from fastapi import FastAPI, Depends, HTTPException, Request, UploadFile, File
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.orm import Session
+from sqlalchemy import func as sql_func
+from .database import get_db, SessionLocal
+from .models import Business, AppUser, Reward, EndCustomer, LoyaltyCard, PointTransaction, AuditLog
+from .security import (
+    hash_password,
+    verify_password,
+    create_access_token,
+    get_current_user,
+    require_roles,
+    log_audit,
+)
+
+app = FastAPI(title="Loyalty SaaS API - ISO 27001")
+
+origins = ["http://localhost:5173", os.getenv("FRONTEND_URL", "")]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[o for o in origins if o],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Headers de seguridad HTTP (ISO 27001 A.8.20)
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(self)"
+    return response
+
+# Rate limit simple en memoria por IP para Login
+_login_attempts_ip: dict[str, list[float]] = defaultdict(list)
+
+def check_ip_rate_limit(ip: str):
+    now = time.time()
+    _login_attempts_ip[ip] = [t for t in _login_attempts_ip[ip] if now - t < 60]
+    if len(_login_attempts_ip[ip]) >= 12:
+        raise HTTPException(status_code=429, detail="Demasiadas solicitudes desde esta red. Espera 1 minuto.")
+    _login_attempts_ip[ip].append(now)
+
+def validate_strong_password(pwd: str) -> str:
+    if len(pwd) < 8:
+        raise ValueError("La contraseña debe tener al menos 8 caracteres")
+    if not re.search(r"[A-Z]", pwd) or not re.search(r"[a-z]", pwd) or not re.search(r"[0-9]", pwd):
+        raise ValueError("Debe incluir al menos una mayúscula, una minúscula y un número")
+    return pwd
+
+@app.on_event("startup")
+def seed_superadmin():
+    db = SessionLocal()
+    try:
+        admin_user = os.getenv("SUPERADMIN_USER", "admin")
+        admin_pass = os.getenv("SUPERADMIN_PASS", "Admin2026!Seguro")
+        exists = db.query(AppUser).filter(AppUser.username == admin_user).first()
+        if not exists:
+            db.add(AppUser(
+                full_name="Administrador Principal",
+                username=admin_user,
+                password_hash=hash_password(admin_pass),
+                role="superadmin",
+            ))
+            db.commit()
+    finally:
+        db.close()
+
+# --- Schemas ---
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+class BusinessOnboardCreate(BaseModel):
+    name: str
+    slug: str
+    owner_name: str
+    owner_username: str
+    owner_password: str
+
+    @field_validator("owner_password")
+    @classmethod
+    def check_pwd(cls, v):
+        return validate_strong_password(v)
+
+class ResetPasswordRequest(BaseModel):
+    new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def check_pwd(cls, v):
+        return validate_strong_password(v)
+
+class BusinessSettingsUpdate(BaseModel):
+    name: str
+    logo_url: str | None = None
+    card_bg_color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+    card_text_color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+    card_accent_color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
+    earn_mode: str = Field(pattern=r"^(amount|visit)$")
+    points_per_unit: int = Field(ge=1)
+    amount_step: float = Field(gt=0)
+    verification_mode: str = Field(pattern=r"^(phone|email_otp)$")
+
+class RewardCreate(BaseModel):
+    title: str
+    description: str | None = None
+    points_cost: int = Field(ge=1)
+    is_active: bool = True
+
+class CashierCreate(BaseModel):
+    full_name: str
+    username: str
+    password: str
+
+    @field_validator("password")
+    @classmethod
+    def check_pwd(cls, v):
+        return validate_strong_password(v)
+
+class CustomerAuthInit(BaseModel):
+    business_slug: str
+    full_name: str | None = None
+    phone: str | None = None
+    email: str | None = None
+
+class CustomerVerifyOtp(BaseModel):
+    business_slug: str
+    email: str
+    code: str
+
+class ScanTransactionRequest(BaseModel):
+    qr_token: str
+    tx_type: str = Field(pattern=r"^(earn|redeem)$")
+    purchase_amount: float | None = None
+    reward_id: str | None = None
+    note: str | None = None
+
+# --- Auth & Perfil ---
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+@app.post("/api/auth/login")
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+    ip = request.client.host if request.client else "unknown"
+    check_ip_rate_limit(ip)
+
+    user = db.query(AppUser).filter(AppUser.username == payload.username.strip()).first()
+    now = datetime.now(timezone.utc)
+
+    if not user or not user.is_active:
+        log_audit(db, request, "LOGIN_FAILED_UNKNOWN_USER", metadata={"username": payload.username})
+        db.commit()
+        raise HTTPException(status_code=401, detail="Usuario o contraseña incorrectos")
+
+    if user.locked_until and user.locked_until > now:
+        mins = int((user.locked_until - now).total_seconds() // 60) + 1
+        raise HTTPException(status_code=423, detail=f"Cuenta bloqueada por seguridad. Reintenta en {mins} min.")
+
+    if not verify_password(payload.password, user.password_hash):
+        user.failed_attempts += 1
+        remaining = max(0, 5 - user.failed_attempts)
+        if user.failed_attempts >= 5:
+            user.locked_until = now + timedelta(minutes=15)
+        log_audit(db, request, "LOGIN_FAILED_BAD_PASSWORD", actor=user)
+        db.commit()
+        detail = (
+            "Cuenta bloqueada 15 minutos por 5 intentos fallidos."
+            if remaining == 0
+            else f"Contraseña incorrecta. Te quedan {remaining} intento(s)."
+        )
+        raise HTTPException(status_code=401, detail=detail)
+
+    # Verificar si su comercio está suspendido
+    biz = None
+    if user.business_id:
+        biz = db.query(Business).filter(Business.id == user.business_id).first()
+        if not biz or not biz.is_active:
+            raise HTTPException(status_code=403, detail="Este comercio se encuentra suspendido. Contacta al administrador.")
+
+    user.failed_attempts = 0
+    user.locked_until = None
+    log_audit(db, request, "LOGIN_SUCCESS", actor=user)
+    db.commit()
+
+    return {
+        "access_token": create_access_token(user),
+        "user": {
+            "id": str(user.id),
+            "full_name": user.full_name,
+            "username": user.username,
+            "role": user.role,
+            "business_id": str(user.business_id) if user.business_id else None,
+        },
+        "business": biz,
+    }
+
+@app.get("/api/auth/me")
+def get_me(user: AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    biz = db.query(Business).filter(Business.id == user.business_id).first() if user.business_id else None
+    return {
+        "user": {
+            "id": str(user.id),
+            "full_name": user.full_name,
+            "username": user.username,
+            "role": user.role,
+            "business_id": str(user.business_id) if user.business_id else None,
+        },
+        "business": biz,
+    }
+
+# --- SuperAdmin: Gestión Completa de Comercios ---
+@app.get("/api/admin/businesses")
+def list_businesses(admin: AppUser = Depends(require_roles("superadmin")), db: Session = Depends(get_db)):
+    businesses = db.query(Business).order_by(Business.created_at.desc()).all()
+    result = []
+    for b in businesses:
+        owner = db.query(AppUser).filter(AppUser.business_id == b.id, AppUser.role == "merchant_owner").first()
+        cards_count = db.query(LoyaltyCard).filter(LoyaltyCard.business_id == b.id).count()
+        tx_count = db.query(PointTransaction).filter(PointTransaction.business_id == b.id).count()
+        result.append({
+            "business": b,
+            "owner_id": str(owner.id) if owner else None,
+            "owner_name": owner.full_name if owner else "",
+            "owner_username": owner.username if owner else None,
+            "total_cards": cards_count,
+            "total_transactions": tx_count,
+        })
+    return result
+
+@app.post("/api/admin/businesses")
+def create_business_with_owner(
+    payload: BusinessOnboardCreate,
+    request: Request,
+    admin: AppUser = Depends(require_roles("superadmin")),
+    db: Session = Depends(get_db),
+):
+    clean_slug = re.sub(r"[^a-z0-9-]", "", payload.slug.lower().strip())
+    if not clean_slug:
+        raise HTTPException(status_code=400, detail="Slug inválido")
+
+    if db.query(Business).filter(Business.slug == clean_slug).first():
+        raise HTTPException(status_code=400, detail="Ya existe un comercio con ese identificador (slug)")
+    if db.query(AppUser).filter(AppUser.username == payload.owner_username.strip()).first():
+        raise HTTPException(status_code=400, detail="Ese nombre de usuario ya está en uso")
+
+    biz = Business(name=payload.name.strip(), slug=clean_slug)
+    db.add(biz)
+    db.flush()
+
+    owner = AppUser(
+        business_id=biz.id,
+        full_name=payload.owner_name.strip(),
+        username=payload.owner_username.strip(),
+        password_hash=hash_password(payload.owner_password),
+        role="merchant_owner",
+    )
+    db.add(owner)
+    log_audit(db, request, "BUSINESS_CREATED", actor=admin, business_id=biz.id, target_type="business", target_id=biz.id)
+    db.commit()
+    db.refresh(biz)
+    return {"business": biz, "owner_username": owner.username}
+
+@app.patch("/api/admin/businesses/{business_id}/toggle")
+def toggle_business_status(
+    business_id: str,
+    request: Request,
+    admin: AppUser = Depends(require_roles("superadmin")),
+    db: Session = Depends(get_db),
+):
+    biz = db.query(Business).filter(Business.id == business_id).first()
+    if not biz:
+        raise HTTPException(status_code=404, detail="Comercio no encontrado")
+    biz.is_active = not biz.is_active
+    log_audit(db, request, "BUSINESS_STATUS_TOGGLED", actor=admin, business_id=biz.id, metadata={"is_active": biz.is_active})
+    db.commit()
+    return biz
+
+@app.post("/api/admin/businesses/{business_id}/reset-owner-password")
+def reset_owner_password(
+    business_id: str,
+    payload: ResetPasswordRequest,
+    request: Request,
+    admin: AppUser = Depends(require_roles("superadmin")),
+    db: Session = Depends(get_db),
+):
+    owner = db.query(AppUser).filter(AppUser.business_id == business_id, AppUser.role == "merchant_owner").first()
+    if not owner:
+        raise HTTPException(status_code=404, detail="Dueño no encontrado")
+    owner.password_hash = hash_password(payload.new_password)
+    owner.failed_attempts = 0
+    owner.locked_until = None
+    log_audit(db, request, "OWNER_PASSWORD_RESET", actor=admin, business_id=business_id, target_id=owner.id)
+    db.commit()
+    return {"status": "ok"}
+
+# --- Comercio: Métricas, Configuración, Logo, Premios y Cajeros ---
+@app.get("/api/merchant/overview")
+def merchant_overview(user: AppUser = Depends(require_roles("merchant_owner")), db: Session = Depends(get_db)):
+    total_cards = db.query(LoyaltyCard).filter(LoyaltyCard.business_id == user.business_id).count()
+    total_earned = (
+        db.query(sql_func.coalesce(sql_func.sum(PointTransaction.points), 0))
+        .filter(PointTransaction.business_id == user.business_id, PointTransaction.tx_type == "earn")
+        .scalar()
+    )
+    total_redeemed = (
+        db.query(sql_func.coalesce(sql_func.sum(PointTransaction.points), 0))
+        .filter(PointTransaction.business_id == user.business_id, PointTransaction.tx_type == "redeem")
+        .scalar()
+    )
+    recent_rows = (
+        db.query(PointTransaction, LoyaltyCard, EndCustomer)
+        .join(LoyaltyCard, PointTransaction.card_id == LoyaltyCard.id)
+        .join(EndCustomer, LoyaltyCard.customer_id == EndCustomer.id)
+        .filter(PointTransaction.business_id == user.business_id)
+        .order_by(PointTransaction.created_at.desc())
+        .limit(15)
+        .all()
+    )
+    recent = [
+        {
+            "id": str(tx.id),
+            "customer_name": cust.full_name,
+            "tx_type": tx.tx_type,
+            "points": tx.points,
+            "note": tx.note,
+            "created_at": tx.created_at.isoformat(),
+        }
+        for tx, _, cust in recent_rows
+    ]
+    return {
+        "total_cards": total_cards,
+        "total_earned": int(total_earned or 0),
+        "total_redeemed": int(total_redeemed or 0),
+        "recent_transactions": recent,
+    }
+
+@app.put("/api/merchant/settings")
+def update_merchant_settings(
+    payload: BusinessSettingsUpdate,
+    request: Request,
+    user: AppUser = Depends(require_roles("merchant_owner")),
+    db: Session = Depends(get_db),
+):
+    biz = db.query(Business).filter(Business.id == user.business_id).first()
+    for field, value in payload.model_dump().items():
+        setattr(biz, field, value)
+    log_audit(db, request, "MERCHANT_SETTINGS_UPDATED", actor=user, target_type="business", target_id=biz.id)
+    db.commit()
+    db.refresh(biz)
+    return biz
+
+@app.post("/api/merchant/logo")
+async def upload_merchant_logo(
+    request: Request,
+    file: UploadFile = File(...),
+    user: AppUser = Depends(require_roles("merchant_owner")),
+    db: Session = Depends(get_db),
+):
+    if file.content_type not in ["image/png", "image/jpeg", "image/webp"]:
+        raise HTTPException(status_code=400, detail="Solo se permiten imágenes PNG, JPG o WEBP")
+    content = await file.read()
+    if len(content) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="El logo no debe superar los 2 MB")
+
+    supa_url = os.getenv("SUPABASE_URL", "").rstrip("/")
+    supa_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not supa_url or not supa_key:
+        raise HTTPException(status_code=500, detail="Falta configurar SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY en .env")
+
+    ext = file.filename.split(".")[-1] if "." in file.filename else "png"
+    path = f"{user.business_id}/{secrets.token_hex(8)}.{ext}"
+    upload_endpoint = f"{supa_url}/storage/v1/object/business-logos/{path}"
+
+    async with httpx.AsyncClient() as client:
+        res = await client.post(
+            upload_endpoint,
+            content=content,
+            headers={
+                "apikey": supa_key,
+                "Authorization": f"Bearer {supa_key}",
+                "Content-Type": file.content_type,
+            },
+        )
+    if res.status_code not in (200, 201):
+        raise HTTPException(status_code=500, detail="Error al subir logo a Supabase Storage")
+
+    public_url = f"{supa_url}/storage/v1/object/public/business-logos/{path}"
+    biz = db.query(Business).filter(Business.id == user.business_id).first()
+    biz.logo_url = public_url
+    log_audit(db, request, "MERCHANT_LOGO_UPLOADED", actor=user)
+    db.commit()
+    return {"logo_url": public_url}
+
+@app.get("/api/merchant/rewards")
+def list_merchant_rewards(user: AppUser = Depends(require_roles("merchant_owner", "cashier")), db: Session = Depends(get_db)):
+    return (
+        db.query(Reward)
+        .filter(Reward.business_id == user.business_id)
+        .order_by(Reward.points_cost.asc())
+        .all()
+    )
+
+@app.post("/api/merchant/rewards")
+def create_reward(
+    payload: RewardCreate,
+    request: Request,
+    user: AppUser = Depends(require_roles("merchant_owner")),
+    db: Session = Depends(get_db),
+):
+    reward = Reward(business_id=user.business_id, **payload.model_dump())
+    db.add(reward)
+    log_audit(db, request, "REWARD_CREATED", actor=user, target_type="reward", metadata={"title": payload.title})
+    db.commit()
+    db.refresh(reward)
+    return reward
+
+@app.patch("/api/merchant/rewards/{reward_id}/toggle")
+def toggle_reward(
+    reward_id: str,
+    request: Request,
+    user: AppUser = Depends(require_roles("merchant_owner")),
+    db: Session = Depends(get_db),
+):
+    reward = db.query(Reward).filter(Reward.id == reward_id, Reward.business_id == user.business_id).first()
+    if not reward:
+        raise HTTPException(status_code=404, detail="Beneficio no encontrado")
+    reward.is_active = not reward.is_active
+    log_audit(db, request, "REWARD_TOGGLED", actor=user, target_type="reward", target_id=reward.id)
+    db.commit()
+    return reward
+
+@app.get("/api/merchant/cashiers")
+def list_cashiers(user: AppUser = Depends(require_roles("merchant_owner")), db: Session = Depends(get_db)):
+    cashiers = db.query(AppUser).filter(AppUser.business_id == user.business_id, AppUser.role == "cashier").all()
+    return [{"id": str(c.id), "full_name": c.full_name, "username": c.username, "is_active": c.is_active} for c in cashiers]
+
+@app.post("/api/merchant/cashiers")
+def create_cashier(
+    payload: CashierCreate,
+    request: Request,
+    user: AppUser = Depends(require_roles("merchant_owner")),
+    db: Session = Depends(get_db),
+):
+    if db.query(AppUser).filter(AppUser.username == payload.username.strip()).first():
+        raise HTTPException(status_code=400, detail="Ese usuario ya existe")
+    cashier = AppUser(
+        business_id=user.business_id,
+        full_name=payload.full_name.strip(),
+        username=payload.username.strip(),
+        password_hash=hash_password(payload.password),
+        role="cashier",
+    )
+    db.add(cashier)
+    log_audit(db, request, "CASHIER_CREATED", actor=user, target_type="user", metadata={"username": cashier.username})
+    db.commit()
+    return {"id": str(cashier.id), "full_name": cashier.full_name, "username": cashier.username, "is_active": True}
+
+@app.patch("/api/merchant/cashiers/{cashier_id}/toggle")
+def toggle_cashier(
+    cashier_id: str,
+    request: Request,
+    user: AppUser = Depends(require_roles("merchant_owner")),
+    db: Session = Depends(get_db),
+):
+    cashier = db.query(AppUser).filter(
+        AppUser.id == cashier_id,
+        AppUser.business_id == user.business_id,
+        AppUser.role == "cashier",
+    ).first()
+    if not cashier:
+        raise HTTPException(status_code=404, detail="Cajero no encontrado")
+    cashier.is_active = not cashier.is_active
+    log_audit(db, request, "CASHIER_TOGGLED", actor=user, target_id=cashier.id)
+    db.commit()
+    return {"id": str(cashier.id), "full_name": cashier.full_name, "username": cashier.username, "is_active": cashier.is_active}
+
+# --- Público / Cliente Final ---
+@app.get("/api/public/businesses/{slug}")
+def get_public_business(slug: str, db: Session = Depends(get_db)):
+    biz = db.query(Business).filter(Business.slug == slug, Business.is_active == True).first()
+    if not biz:
+        raise HTTPException(status_code=404, detail="Comercio no encontrado")
+    rewards = (
+        db.query(Reward)
+        .filter(Reward.business_id == biz.id, Reward.is_active == True)
+        .order_by(Reward.points_cost.asc())
+        .all()
+    )
+    return {"business": biz, "rewards": rewards}
+
+def _get_or_create_card(db: Session, biz: Business, customer: EndCustomer) -> LoyaltyCard:
+    card = db.query(LoyaltyCard).filter(
+        LoyaltyCard.business_id == biz.id,
+        LoyaltyCard.customer_id == customer.id,
+    ).first()
+    if not card:
+        card = LoyaltyCard(
+            business_id=biz.id,
+            customer_id=customer.id,
+            qr_token=f"ly_{secrets.token_urlsafe(14)}",
+            points_balance=0,
+        )
+        db.add(card)
+        db.flush()
+    return card
+
+@app.post("/api/public/customers/access")
+def customer_access_init(payload: CustomerAuthInit, db: Session = Depends(get_db)):
+    biz = db.query(Business).filter(Business.slug == payload.business_slug, Business.is_active == True).first()
+    if not biz:
+        raise HTTPException(status_code=404, detail="Comercio no encontrado")
+
+    if biz.verification_mode == "phone":
+        if not payload.phone:
+            raise HTTPException(status_code=400, detail="Ingresa tu número de teléfono")
+        clean_phone = re.sub(r"\s+", "", payload.phone.strip())
+        customer = db.query(EndCustomer).filter(EndCustomer.phone == clean_phone).first()
+        if not customer:
+            if not payload.full_name:
+                return {"status": "NEEDS_NAME", "message": "Completa tu nombre para crear tu tarjeta"}
+            customer = EndCustomer(full_name=payload.full_name.strip(), phone=clean_phone)
+            db.add(customer)
+            db.flush()
+        card = _get_or_create_card(db, biz, customer)
+        db.commit()
+        return {"status": "READY", "qr_token": card.qr_token, "customer_id": str(customer.id)}
+
+    if not payload.email:
+        raise HTTPException(status_code=400, detail="Ingresa tu correo electrónico")
+    clean_email = payload.email.strip().lower()
+    customer = db.query(EndCustomer).filter(EndCustomer.email == clean_email).first()
+    if not customer:
+        if not payload.full_name:
+            return {"status": "NEEDS_NAME", "message": "Completa tu nombre para enviarte el código"}
+        customer = EndCustomer(full_name=payload.full_name.strip(), email=clean_email)
+        db.add(customer)
+        db.flush()
+
+    otp = f"{secrets.randbelow(900000) + 100000}"
+    customer.otp_code_hash = hash_password(otp)
+    customer.otp_expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    db.commit()
+    return {
+        "status": "OTP_SENT",
+        "message": f"Enviamos un código de 6 dígitos a {clean_email}",
+        "dev_otp": otp,
+    }
+
+@app.post("/api/public/customers/verify-otp")
+def customer_verify_otp(payload: CustomerVerifyOtp, db: Session = Depends(get_db)):
+    biz = db.query(Business).filter(Business.slug == payload.business_slug, Business.is_active == True).first()
+    customer = db.query(EndCustomer).filter(EndCustomer.email == payload.email.strip().lower()).first()
+    now = datetime.now(timezone.utc)
+
+    if not biz or not customer or not customer.otp_code_hash or not customer.otp_expires_at or customer.otp_expires_at < now:
+        raise HTTPException(status_code=400, detail="Código vencido o inválido")
+
+    if not verify_password(payload.code.strip(), customer.otp_code_hash):
+        raise HTTPException(status_code=400, detail="Código incorrecto")
+
+    customer.otp_code_hash = None
+    customer.otp_expires_at = None
+    card = _get_or_create_card(db, biz, customer)
+    db.commit()
+    return {"status": "READY", "qr_token": card.qr_token, "customer_id": str(customer.id)}
+
+@app.get("/api/public/cards/{qr_token}")
+def get_card_detail(qr_token: str, db: Session = Depends(get_db)):
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.qr_token == qr_token).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Tarjeta no encontrada")
+    biz = db.query(Business).filter(Business.id == card.business_id).first()
+    customer = db.query(EndCustomer).filter(EndCustomer.id == card.customer_id).first()
+    rewards = (
+        db.query(Reward)
+        .filter(Reward.business_id == biz.id, Reward.is_active == True)
+        .order_by(Reward.points_cost.asc())
+        .all()
+    )
+    other_cards_rows = (
+        db.query(LoyaltyCard, Business)
+        .join(Business, LoyaltyCard.business_id == Business.id)
+        .filter(LoyaltyCard.customer_id == customer.id)
+        .all()
+    )
+    wallet_cards = [
+        {
+            "qr_token": c.qr_token,
+            "points_balance": c.points_balance,
+            "business_name": b.name,
+            "business_slug": b.slug,
+            "logo_url": b.logo_url,
+            "card_bg_color": b.card_bg_color,
+            "card_text_color": b.card_text_color,
+        }
+        for c, b in other_cards_rows
+    ]
+    return {
+        "card": card,
+        "business": biz,
+        "customer": {"id": str(customer.id), "full_name": customer.full_name},
+        "rewards": rewards,
+        "wallet_cards": wallet_cards,
+    }
+
+# --- Caja / POS ---
+@app.get("/api/pos/lookup/{qr_token}")
+def pos_lookup_card(
+    qr_token: str,
+    staff: AppUser = Depends(require_roles("merchant_owner", "cashier")),
+    db: Session = Depends(get_db),
+):
+    card = db.query(LoyaltyCard).filter(
+        LoyaltyCard.qr_token == qr_token,
+        LoyaltyCard.business_id == staff.business_id,
+    ).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Esta tarjeta no pertenece a tu comercio o no existe")
+
+    customer = db.query(EndCustomer).filter(EndCustomer.id == card.customer_id).first()
+    biz = db.query(Business).filter(Business.id == staff.business_id).first()
+    rewards = (
+        db.query(Reward)
+        .filter(Reward.business_id == staff.business_id, Reward.is_active == True)
+        .order_by(Reward.points_cost.asc())
+        .all()
+    )
+    return {
+        "card": card,
+        "customer_name": customer.full_name,
+        "business": biz,
+        "rewards": rewards,
+    }
+
+@app.post("/api/pos/transactions")
+def pos_process_transaction(
+    payload: ScanTransactionRequest,
+    request: Request,
+    staff: AppUser = Depends(require_roles("merchant_owner", "cashier")),
+    db: Session = Depends(get_db),
+):
+    card = (
+        db.query(LoyaltyCard)
+        .filter(LoyaltyCard.qr_token == payload.qr_token, LoyaltyCard.business_id == staff.business_id)
+        .with_for_update()
+        .first()
+    )
+    if not card:
+        raise HTTPException(status_code=404, detail="Tarjeta no válida para este comercio")
+
+    biz = db.query(Business).filter(Business.id == staff.business_id).first()
+
+    if payload.tx_type == "earn":
+        if biz.earn_mode == "visit":
+            earned = biz.points_per_unit
+        else:
+            if not payload.purchase_amount or payload.purchase_amount <= 0:
+                raise HTTPException(status_code=400, detail="Ingresa un monto de compra válido")
+            steps = math.floor(Decimal(str(payload.purchase_amount)) / biz.amount_step)
+            earned = int(steps) * biz.points_per_unit
+            if earned <= 0:
+                raise HTTPException(status_code=400, detail=f"El monto mínimo para sumar puntos es {biz.amount_step}")
+
+        card.points_balance += earned
+        tx = PointTransaction(
+            business_id=biz.id,
+            card_id=card.id,
+            processed_by=staff.id,
+            tx_type="earn",
+            purchase_amount=payload.purchase_amount,
+            points=earned,
+            note=payload.note,
+        )
+        db.add(tx)
+        log_audit(db, request, "POINTS_EARNED", actor=staff, target_type="card", target_id=card.id, metadata={"points": earned})
+        db.commit()
+        return {"new_balance": card.points_balance, "delta": earned}
+
+    reward = db.query(Reward).filter(
+        Reward.id == payload.reward_id,
+        Reward.business_id == biz.id,
+        Reward.is_active == True,
+    ).first()
+    if not reward:
+        raise HTTPException(status_code=404, detail="Beneficio no disponible")
+    if card.points_balance < reward.points_cost:
+        raise HTTPException(status_code=400, detail="Puntos insuficientes para este beneficio")
+
+    card.points_balance -= reward.points_cost
+    tx = PointTransaction(
+        business_id=biz.id,
+        card_id=card.id,
+        reward_id=reward.id,
+        processed_by=staff.id,
+        tx_type="redeem",
+        points=reward.points_cost,
+        note=f"Canje: {reward.title}",
+    )
+    db.add(tx)
+    log_audit(db, request, "REWARD_REDEEMED", actor=staff, target_type="card", target_id=card.id, metadata={"reward": reward.title})
+    db.commit()
+    return {"new_balance": card.points_balance, "delta": -reward.points_cost, "reward_title": reward.title}
