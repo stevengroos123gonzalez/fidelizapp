@@ -34,6 +34,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
 # Headers de seguridad HTTP (ISO 27001 A.8.20)
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
@@ -44,8 +45,10 @@ async def add_security_headers(request: Request, call_next):
     response.headers["Permissions-Policy"] = "camera=(self)"
     return response
 
+
 # Rate limit simple en memoria por IP para Login
 _login_attempts_ip: dict[str, list[float]] = defaultdict(list)
+
 
 def check_ip_rate_limit(ip: str):
     now = time.time()
@@ -54,12 +57,14 @@ def check_ip_rate_limit(ip: str):
         raise HTTPException(status_code=429, detail="Demasiadas solicitudes desde esta red. Espera 1 minuto.")
     _login_attempts_ip[ip].append(now)
 
+
 def validate_strong_password(pwd: str) -> str:
     if len(pwd) < 8:
         raise ValueError("La contraseña debe tener al menos 8 caracteres")
     if not re.search(r"[A-Z]", pwd) or not re.search(r"[a-z]", pwd) or not re.search(r"[0-9]", pwd):
         raise ValueError("Debe incluir al menos una mayúscula, una minúscula y un número")
     return pwd
+
 
 @app.on_event("startup")
 def seed_superadmin():
@@ -79,10 +84,12 @@ def seed_superadmin():
     finally:
         db.close()
 
+
 # --- Schemas ---
 class LoginRequest(BaseModel):
     username: str
     password: str
+
 
 class BusinessOnboardCreate(BaseModel):
     name: str
@@ -96,6 +103,7 @@ class BusinessOnboardCreate(BaseModel):
     def check_pwd(cls, v):
         return validate_strong_password(v)
 
+
 class ResetPasswordRequest(BaseModel):
     new_password: str
 
@@ -103,6 +111,7 @@ class ResetPasswordRequest(BaseModel):
     @classmethod
     def check_pwd(cls, v):
         return validate_strong_password(v)
+
 
 class BusinessSettingsUpdate(BaseModel):
     name: str
@@ -117,21 +126,44 @@ class BusinessSettingsUpdate(BaseModel):
     amount_step: float = Field(gt=0)
     verification_mode: str = Field(pattern=r"^(phone|email_otp)$")
 
+
 class RewardCreate(BaseModel):
     title: str
     description: str | None = None
     points_cost: int = Field(ge=1)
     is_active: bool = True
 
-class CashierCreate(BaseModel):
+
+ALLOWED_STAFF_ROLES = ("cashier", "supervisor", "store_manager")
+
+
+class StaffCreate(BaseModel):
     full_name: str
     username: str
     password: str
+    role: str = Field(default="cashier", pattern=r"^(cashier|supervisor|store_manager)$")
+    is_active: bool = True
 
     @field_validator("password")
     @classmethod
     def check_pwd(cls, v):
         return validate_strong_password(v)
+
+
+class StaffUpdate(BaseModel):
+    full_name: str
+    username: str
+    role: str = Field(pattern=r"^(cashier|supervisor|store_manager)$")
+    password: str | None = None
+    is_active: bool = True
+
+    @field_validator("password")
+    @classmethod
+    def check_pwd(cls, v):
+        if v is not None and v.strip() != "":
+            return validate_strong_password(v)
+        return None
+
 
 class CustomerAuthInit(BaseModel):
     business_slug: str
@@ -140,10 +172,12 @@ class CustomerAuthInit(BaseModel):
     pin: str | None = None
     email: str | None = None
 
+
 class CustomerVerifyOtp(BaseModel):
     business_slug: str
     email: str
     code: str
+
 
 class ScanTransactionRequest(BaseModel):
     qr_token: str
@@ -153,10 +187,12 @@ class ScanTransactionRequest(BaseModel):
     reward_id: str | None = None
     note: str | None = None
 
+
 # --- Auth & Perfil ---
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
 
 @app.post("/api/auth/login")
 def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
@@ -213,6 +249,7 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
         "business": biz,
     }
 
+
 @app.get("/api/auth/me")
 def get_me(user: AppUser = Depends(get_current_user), db: Session = Depends(get_db)):
     biz = db.query(Business).filter(Business.id == user.business_id).first() if user.business_id else None
@@ -226,6 +263,7 @@ def get_me(user: AppUser = Depends(get_current_user), db: Session = Depends(get_
         },
         "business": biz,
     }
+
 
 # --- SuperAdmin: Gestión Completa de Comercios ---
 @app.get("/api/admin/businesses")
@@ -245,6 +283,7 @@ def list_businesses(admin: AppUser = Depends(require_roles("superadmin")), db: S
             "total_transactions": tx_count,
         })
     return result
+
 
 @app.post("/api/admin/businesses")
 def create_business_with_owner(
@@ -279,6 +318,7 @@ def create_business_with_owner(
     db.refresh(biz)
     return {"business": biz, "owner_username": owner.username}
 
+
 @app.patch("/api/admin/businesses/{business_id}/toggle")
 def toggle_business_status(
     business_id: str,
@@ -293,6 +333,7 @@ def toggle_business_status(
     log_audit(db, request, "BUSINESS_STATUS_TOGGLED", actor=admin, business_id=biz.id, metadata={"is_active": biz.is_active})
     db.commit()
     return biz
+
 
 @app.post("/api/admin/businesses/{business_id}/reset-owner-password")
 def reset_owner_password(
@@ -312,9 +353,13 @@ def reset_owner_password(
     db.commit()
     return {"status": "ok"}
 
-# --- Comercio: Métricas, Configuración, Logo, Premios y Cajeros ---
+
+# --- Comercio: Métricas, Configuración, Logo, Premios y Equipo ---
 @app.get("/api/merchant/overview")
-def merchant_overview(user: AppUser = Depends(require_roles("merchant_owner")), db: Session = Depends(get_db)):
+def merchant_overview(
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
+    db: Session = Depends(get_db),
+):
     total_cards = db.query(LoyaltyCard).filter(LoyaltyCard.business_id == user.business_id).count()
     total_earned = (
         db.query(sql_func.coalesce(sql_func.sum(PointTransaction.points), 0))
@@ -346,7 +391,7 @@ def merchant_transactions(
     customer_id: str | None = None,
     tx_type: str | None = None,
     search: str | None = None,
-    user: AppUser = Depends(require_roles("merchant_owner")),
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
     db: Session = Depends(get_db),
 ):
     page = max(1, page)
@@ -407,7 +452,7 @@ def merchant_customers(
     page_size: int = 10,
     search: str | None = None,
     all_records: bool = False,
-    user: AppUser = Depends(require_roles("merchant_owner")),
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
     db: Session = Depends(get_db),
 ):
     query = (
@@ -456,11 +501,12 @@ def merchant_customers(
         "total_pages": total_pages,
     }
 
+
 @app.put("/api/merchant/settings")
 def update_merchant_settings(
     payload: BusinessSettingsUpdate,
     request: Request,
-    user: AppUser = Depends(require_roles("merchant_owner")),
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager")),
     db: Session = Depends(get_db),
 ):
     biz = db.query(Business).filter(Business.id == user.business_id).first()
@@ -471,11 +517,12 @@ def update_merchant_settings(
     db.refresh(biz)
     return biz
 
+
 @app.post("/api/merchant/logo")
 async def upload_merchant_logo(
     request: Request,
     file: UploadFile = File(...),
-    user: AppUser = Depends(require_roles("merchant_owner")),
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager")),
     db: Session = Depends(get_db),
 ):
     if file.content_type not in ["image/png", "image/jpeg", "image/webp"]:
@@ -513,8 +560,12 @@ async def upload_merchant_logo(
     db.commit()
     return {"logo_url": public_url}
 
+
 @app.get("/api/merchant/rewards")
-def list_merchant_rewards(user: AppUser = Depends(require_roles("merchant_owner", "cashier")), db: Session = Depends(get_db)):
+def list_merchant_rewards(
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor", "cashier")),
+    db: Session = Depends(get_db),
+):
     return (
         db.query(Reward)
         .filter(Reward.business_id == user.business_id)
@@ -522,11 +573,12 @@ def list_merchant_rewards(user: AppUser = Depends(require_roles("merchant_owner"
         .all()
     )
 
+
 @app.post("/api/merchant/rewards")
 def create_reward(
     payload: RewardCreate,
     request: Request,
-    user: AppUser = Depends(require_roles("merchant_owner")),
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
     db: Session = Depends(get_db),
 ):
     reward = Reward(business_id=user.business_id, **payload.model_dump())
@@ -536,11 +588,12 @@ def create_reward(
     db.refresh(reward)
     return reward
 
+
 @app.patch("/api/merchant/rewards/{reward_id}/toggle")
 def toggle_reward(
     reward_id: str,
     request: Request,
-    user: AppUser = Depends(require_roles("merchant_owner")),
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
     db: Session = Depends(get_db),
 ):
     reward = db.query(Reward).filter(Reward.id == reward_id, Reward.business_id == user.business_id).first()
@@ -551,12 +604,13 @@ def toggle_reward(
     db.commit()
     return reward
 
+
 @app.put("/api/merchant/rewards/{reward_id}")
 def update_reward(
     reward_id: str,
     payload: RewardCreate,
     request: Request,
-    user: AppUser = Depends(require_roles("merchant_owner")),
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
     db: Session = Depends(get_db),
 ):
     reward = db.query(Reward).filter(Reward.id == reward_id, Reward.business_id == user.business_id).first()
@@ -578,7 +632,7 @@ def update_reward(
 def delete_reward(
     reward_id: str,
     request: Request,
-    user: AppUser = Depends(require_roles("merchant_owner")),
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
     db: Session = Depends(get_db),
 ):
     reward = db.query(Reward).filter(Reward.id == reward_id, Reward.business_id == user.business_id).first()
@@ -594,50 +648,196 @@ def delete_reward(
     db.commit()
     return {"status": "deleted", "id": reward_id}
 
+
+# --- Equipo y Roles Predefinidos ---
 @app.get("/api/merchant/cashiers")
-def list_cashiers(user: AppUser = Depends(require_roles("merchant_owner")), db: Session = Depends(get_db)):
-    cashiers = db.query(AppUser).filter(AppUser.business_id == user.business_id, AppUser.role == "cashier").all()
-    return [{"id": str(c.id), "full_name": c.full_name, "username": c.username, "is_active": c.is_active} for c in cashiers]
+def list_cashiers(
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager")),
+    db: Session = Depends(get_db),
+):
+    staff = (
+        db.query(AppUser)
+        .filter(
+            AppUser.business_id == user.business_id,
+            AppUser.role.in_(ALLOWED_STAFF_ROLES),
+        )
+        .order_by(AppUser.created_at.desc())
+        .all()
+    )
+    return [
+        {
+            "id": str(c.id),
+            "full_name": c.full_name,
+            "username": c.username,
+            "role": c.role,
+            "is_active": c.is_active,
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+        }
+        for c in staff
+    ]
+
 
 @app.post("/api/merchant/cashiers")
 def create_cashier(
-    payload: CashierCreate,
+    payload: StaffCreate,
     request: Request,
-    user: AppUser = Depends(require_roles("merchant_owner")),
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager")),
     db: Session = Depends(get_db),
 ):
-    if db.query(AppUser).filter(AppUser.username == payload.username.strip()).first():
-        raise HTTPException(status_code=400, detail="Ese usuario ya existe")
-    cashier = AppUser(
+    clean_username = payload.username.strip()
+    if not clean_username:
+        raise HTTPException(status_code=400, detail="El nombre de usuario es obligatorio")
+    if db.query(AppUser).filter(AppUser.username == clean_username).first():
+        raise HTTPException(status_code=400, detail="Ese nombre de usuario ya está en uso")
+
+    member = AppUser(
         business_id=user.business_id,
         full_name=payload.full_name.strip(),
-        username=payload.username.strip(),
+        username=clean_username,
         password_hash=hash_password(payload.password),
-        role="cashier",
+        role=payload.role,
+        is_active=payload.is_active,
     )
-    db.add(cashier)
-    log_audit(db, request, "CASHIER_CREATED", actor=user, target_type="user", metadata={"username": cashier.username})
+    db.add(member)
+    log_audit(
+        db,
+        request,
+        "STAFF_CREATED",
+        actor=user,
+        target_type="user",
+        metadata={"username": member.username, "role": member.role},
+    )
     db.commit()
-    return {"id": str(cashier.id), "full_name": cashier.full_name, "username": cashier.username, "is_active": True}
+    db.refresh(member)
+    return {
+        "id": str(member.id),
+        "full_name": member.full_name,
+        "username": member.username,
+        "role": member.role,
+        "is_active": member.is_active,
+        "created_at": member.created_at.isoformat() if member.created_at else None,
+    }
+
+
+@app.put("/api/merchant/cashiers/{staff_id}")
+def update_cashier(
+    staff_id: str,
+    payload: StaffUpdate,
+    request: Request,
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager")),
+    db: Session = Depends(get_db),
+):
+    member = (
+        db.query(AppUser)
+        .filter(
+            AppUser.id == staff_id,
+            AppUser.business_id == user.business_id,
+            AppUser.role.in_(ALLOWED_STAFF_ROLES),
+        )
+        .first()
+    )
+    if not member:
+        raise HTTPException(status_code=404, detail="Integrante no encontrado")
+
+    clean_username = payload.username.strip()
+    if not clean_username:
+        raise HTTPException(status_code=400, detail="El nombre de usuario es obligatorio")
+    if clean_username != member.username:
+        if db.query(AppUser).filter(AppUser.username == clean_username).first():
+            raise HTTPException(status_code=400, detail="Ese nombre de usuario ya está en uso")
+
+    member.full_name = payload.full_name.strip()
+    member.username = clean_username
+    member.role = payload.role
+    member.is_active = payload.is_active
+    if payload.password:
+        member.password_hash = hash_password(payload.password)
+        member.failed_attempts = 0
+        member.locked_until = None
+
+    log_audit(
+        db,
+        request,
+        "STAFF_UPDATED",
+        actor=user,
+        target_type="user",
+        target_id=member.id,
+        metadata={"username": member.username, "role": member.role},
+    )
+    db.commit()
+    db.refresh(member)
+    return {
+        "id": str(member.id),
+        "full_name": member.full_name,
+        "username": member.username,
+        "role": member.role,
+        "is_active": member.is_active,
+        "created_at": member.created_at.isoformat() if member.created_at else None,
+    }
+
 
 @app.patch("/api/merchant/cashiers/{cashier_id}/toggle")
 def toggle_cashier(
     cashier_id: str,
     request: Request,
-    user: AppUser = Depends(require_roles("merchant_owner")),
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager")),
     db: Session = Depends(get_db),
 ):
-    cashier = db.query(AppUser).filter(
-        AppUser.id == cashier_id,
-        AppUser.business_id == user.business_id,
-        AppUser.role == "cashier",
-    ).first()
-    if not cashier:
-        raise HTTPException(status_code=404, detail="Cajero no encontrado")
-    cashier.is_active = not cashier.is_active
-    log_audit(db, request, "CASHIER_TOGGLED", actor=user, target_id=cashier.id)
+    member = (
+        db.query(AppUser)
+        .filter(
+            AppUser.id == cashier_id,
+            AppUser.business_id == user.business_id,
+            AppUser.role.in_(ALLOWED_STAFF_ROLES),
+        )
+        .first()
+    )
+    if not member:
+        raise HTTPException(status_code=404, detail="Integrante no encontrado")
+    member.is_active = not member.is_active
+    log_audit(db, request, "STAFF_TOGGLED", actor=user, target_id=member.id, metadata={"is_active": member.is_active})
     db.commit()
-    return {"id": str(cashier.id), "full_name": cashier.full_name, "username": cashier.username, "is_active": cashier.is_active}
+    return {
+        "id": str(member.id),
+        "full_name": member.full_name,
+        "username": member.username,
+        "role": member.role,
+        "is_active": member.is_active,
+        "created_at": member.created_at.isoformat() if member.created_at else None,
+    }
+
+
+@app.delete("/api/merchant/cashiers/{staff_id}")
+def delete_cashier(
+    staff_id: str,
+    request: Request,
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager")),
+    db: Session = Depends(get_db),
+):
+    if str(user.id) == staff_id:
+        raise HTTPException(status_code=400, detail="No puedes eliminar tu propio usuario activo")
+
+    member = (
+        db.query(AppUser)
+        .filter(
+            AppUser.id == staff_id,
+            AppUser.business_id == user.business_id,
+            AppUser.role.in_(ALLOWED_STAFF_ROLES),
+        )
+        .first()
+    )
+    if not member:
+        raise HTTPException(status_code=404, detail="Integrante no encontrado")
+
+    # Conservar movimientos procesados por este usuario en la auditoría contable
+    db.query(PointTransaction).filter(PointTransaction.processed_by == member.id).update({"processed_by": None})
+
+    username_deleted = member.username
+    db.delete(member)
+    log_audit(db, request, "STAFF_DELETED", actor=user, target_type="user", metadata={"username": username_deleted})
+    db.commit()
+    return {"status": "deleted", "id": staff_id}
+
 
 # --- Público / Cliente Final ---
 @app.get("/api/public/businesses/{slug}")
@@ -652,6 +852,7 @@ def get_public_business(slug: str, db: Session = Depends(get_db)):
         .all()
     )
     return {"business": biz, "rewards": rewards}
+
 
 def _get_or_create_card(db: Session, biz: Business, customer: EndCustomer) -> LoyaltyCard:
     card = db.query(LoyaltyCard).filter(
@@ -668,6 +869,7 @@ def _get_or_create_card(db: Session, biz: Business, customer: EndCustomer) -> Lo
         db.add(card)
         db.flush()
     return card
+
 
 @app.post("/api/public/customers/access")
 def customer_access_init(payload: CustomerAuthInit, db: Session = Depends(get_db)):
@@ -747,6 +949,7 @@ def customer_access_init(payload: CustomerAuthInit, db: Session = Depends(get_db
         "dev_otp": otp,
     }
 
+
 @app.post("/api/public/customers/verify-otp")
 def customer_verify_otp(payload: CustomerVerifyOtp, db: Session = Depends(get_db)):
     biz = db.query(Business).filter(Business.slug == payload.business_slug, Business.is_active == True).first()
@@ -764,6 +967,7 @@ def customer_verify_otp(payload: CustomerVerifyOtp, db: Session = Depends(get_db
     card = _get_or_create_card(db, biz, customer)
     db.commit()
     return {"status": "READY", "qr_token": card.qr_token, "customer_id": str(customer.id)}
+
 
 @app.get("/api/public/cards/{qr_token}")
 def get_card_detail(qr_token: str, db: Session = Depends(get_db)):
@@ -804,11 +1008,12 @@ def get_card_detail(qr_token: str, db: Session = Depends(get_db)):
         "wallet_cards": wallet_cards,
     }
 
+
 # --- Caja / POS ---
 @app.get("/api/pos/lookup/{qr_token}")
 def pos_lookup_card(
     qr_token: str,
-    staff: AppUser = Depends(require_roles("merchant_owner", "cashier")),
+    staff: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor", "cashier")),
     db: Session = Depends(get_db),
 ):
     card = db.query(LoyaltyCard).filter(
@@ -833,11 +1038,12 @@ def pos_lookup_card(
         "rewards": rewards,
     }
 
+
 @app.post("/api/pos/transactions")
 def pos_process_transaction(
     payload: ScanTransactionRequest,
     request: Request,
-    staff: AppUser = Depends(require_roles("merchant_owner", "cashier")),
+    staff: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor", "cashier")),
     db: Session = Depends(get_db),
 ):
     card = (

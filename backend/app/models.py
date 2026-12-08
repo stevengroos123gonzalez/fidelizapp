@@ -28,7 +28,7 @@ class AppUser(Base):
     full_name = Column(String, nullable=False)
     username = Column(String, unique=True, nullable=False)
     password_hash = Column(String, nullable=False)
-    role = Column(String, nullable=False)  # 'superadmin' | 'merchant_owner' | 'cashier'
+    role = Column(String, nullable=False)  # 'superadmin' | 'merchant_owner' | 'store_manager' | 'supervisor' | 'cashier'
     is_active = Column(Boolean, default=True)
     failed_attempts = Column(Integer, default=0)
     locked_until = Column(DateTime(timezone=True), nullable=True)

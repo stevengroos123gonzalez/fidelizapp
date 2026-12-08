@@ -209,7 +209,7 @@ export default function PosScannerPage() {
       <div className="max-w-xl mx-auto space-y-5">
         {/* Barra superior */}
         <div className="flex items-center justify-between">
-          {user?.role === 'merchant_owner' ? (
+          {['merchant_owner', 'store_manager', 'supervisor'].includes(user?.role) ? (
             <Link to="/merchant" className="text-sm text-slate-400 hover:text-white flex items-center gap-1.5">
               <ArrowLeft className="w-4 h-4" /> Volver al Panel
             </Link>

@@ -24,7 +24,7 @@ export default function LoginPage() {
     try {
       const user = await login(username, password);
       if (user.role === 'superadmin') navigate('/admin');
-      else if (user.role === 'merchant_owner') navigate('/merchant');
+      else if (['merchant_owner', 'store_manager', 'supervisor'].includes(user.role)) navigate('/merchant');
       else navigate('/pos');
     } catch (err) {
       setError(err.message);

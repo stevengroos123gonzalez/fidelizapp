@@ -6,6 +6,7 @@ import {
   AlertTriangle, CheckCircle2, Copy, ExternalLink, Sparkles, Power,
   Search, ChevronDown, X, Download, ChevronLeft, ChevronRight, ArrowUpRight,
   ArrowDownLeft, Phone, UserCheck, Plus, Pencil, Trash2, Award, Loader2,
+  Shield, UserPlus, KeyRound,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -18,6 +19,41 @@ const COLOR_PRESETS = [
   { name: 'Blanco Minimalista', bg: '#F8FAFC', text: '#0F172A', accent: '#059669' },
   { name: 'Borgoña & Dorado', bg: '#3B0D1D', text: '#FFF1F2', accent: '#FBBF24' },
 ];
+
+// Definición de roles predefinidos y sus permisos
+const STAFF_ROLES = {
+  cashier: {
+    id: 'cashier',
+    label: 'Cajero',
+    shortLabel: 'Cajero',
+    badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/25',
+    description: 'Acceso exclusivo al Escáner de Caja para sumar puntos/sellos y canjear premios.',
+    permissions: ['Escáner QR de Caja', 'Acreditar puntos/sellos', 'Canjear beneficios'],
+  },
+  supervisor: {
+    id: 'supervisor',
+    label: 'Supervisor de Turno',
+    shortLabel: 'Supervisor',
+    badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/25',
+    description: 'Opera en caja, consulta movimientos/clientes, gestiona beneficios y descarga el QR.',
+    permissions: ['Escáner de Caja', 'Resumen y Clientes', 'Gestión de Beneficios', 'QR de Mostrador'],
+  },
+  store_manager: {
+    id: 'store_manager',
+    label: 'Administrador de Local',
+    shortLabel: 'Admin Local',
+    badgeClass: 'bg-purple-500/15 text-purple-300 border-purple-500/25',
+    description: 'Control total del comercio: diseño de tarjeta, reglas, premios, caja y equipo.',
+    permissions: ['Acceso total al comercio', 'Diseño y Reglas', 'Gestión de Equipo'],
+  },
+};
+
+const ALL_ROLE_LABELS = {
+  merchant_owner: 'Dueño',
+  store_manager: 'Administrador',
+  supervisor: 'Supervisor',
+  cashier: 'Cajero',
+};
 
 // Selector buscable estilo Select2 (filtra clientes por nombre o teléfono)
 function CustomerSelect2({ customers, value, onChange }) {
@@ -275,21 +311,152 @@ function RewardSelect2({ rewards, value, onChange, unitPlural }) {
   );
 }
 
+// Selector buscable estilo Select2 para Equipo / Usuarios
+function StaffSelect2({ staffList, value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const boxRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (boxRef.current && !boxRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const selected = staffList.find((s) => s.id === value);
+  const filtered = staffList.filter((s) => {
+    const q = query.toLowerCase().trim();
+    if (!q) return true;
+    const roleLabel = (STAFF_ROLES[s.role]?.label || s.role).toLowerCase();
+    return (
+      s.full_name.toLowerCase().includes(q) ||
+      s.username.toLowerCase().includes(q) ||
+      roleLabel.includes(q)
+    );
+  });
+
+  return (
+    <div ref={boxRef} className="relative w-full sm:w-80">
+      <div
+        onClick={() => setOpen((prev) => !prev)}
+        className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-xl px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 cursor-pointer transition"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          {selected ? (
+            <span className="truncate text-slate-100 font-medium">
+              {selected.full_name}{' '}
+              <span className="text-slate-400 font-mono">(@{selected.username})</span>
+            </span>
+          ) : (
+            <span className="text-slate-400 truncate">Buscar por nombre, usuario o rol...</span>
+          )}
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {selected && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange('');
+                setQuery('');
+              }}
+              className="p-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+              title="Limpiar filtro"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <ChevronDown className={`w-4 h-4 text-slate-500 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </div>
+      </div>
+
+      {open && (
+        <div className="absolute z-40 mt-1.5 w-full bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl overflow-hidden">
+          <div className="p-2 border-b border-slate-800">
+            <input
+              type="text"
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Escribe nombre, @usuario o rol..."
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+          <div className="max-h-56 overflow-y-auto divide-y divide-slate-800/50">
+            <button
+              type="button"
+              onClick={() => {
+                onChange('');
+                setOpen(false);
+                setQuery('');
+              }}
+              className={`w-full text-left px-3.5 py-2.5 text-xs hover:bg-slate-800/80 cursor-pointer flex items-center justify-between ${
+                !value ? 'text-emerald-400 font-semibold bg-emerald-500/5' : 'text-slate-300'
+              }`}
+            >
+              <span>Todo el equipo</span>
+              <span className="text-[11px] text-slate-500">{staffList.length}</span>
+            </button>
+
+            {filtered.length === 0 ? (
+              <div className="px-3.5 py-4 text-xs text-slate-500 text-center">
+                Sin coincidencias para "{query}"
+              </div>
+            ) : (
+              filtered.map((s) => {
+                const roleInfo = STAFF_ROLES[s.role] || STAFF_ROLES.cashier;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      onChange(s.id);
+                      setOpen(false);
+                      setQuery('');
+                    }}
+                    className={`w-full text-left px-3.5 py-2.5 text-xs hover:bg-slate-800/80 cursor-pointer flex items-center justify-between gap-2 ${
+                      value === s.id ? 'bg-emerald-500/10 text-emerald-300' : 'text-slate-200'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium truncate">{s.full_name}</div>
+                      <div className="text-[11px] text-slate-400 font-mono truncate">@{s.username}</div>
+                    </div>
+                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${roleInfo.badgeClass}`}>
+                      {roleInfo.shortLabel}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function MerchantDashboard() {
-  const { business, setBusiness, logout } = useAuth();
+  const { user, business, setBusiness, logout } = useAuth();
   const [tab, setTab] = useState('overview');
   const [overview, setOverview] = useState(null);
   const [form, setForm] = useState(null);
   const [rewards, setRewards] = useState([]);
   const [cashiers, setCashiers] = useState([]);
-  const [newCashier, setNewCashier] = useState({ full_name: '', username: '', password: '' });
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
   const toastTimerRef = useRef(null);
 
+  const canManageAll = ['merchant_owner', 'store_manager'].includes(user?.role);
+
   // Estados de Beneficios (CRUD + Select2 + Paginado + Estados de carga)
   const [rewardSelectFilter, setRewardSelectFilter] = useState('');
-  const [rewardStatusFilter, setRewardStatusFilter] = useState('all'); // 'all' | 'active' | 'inactive'
+  const [rewardStatusFilter, setRewardStatusFilter] = useState('all');
   const [rewardPage, setRewardPage] = useState(1);
   const [rewardPageSize, setRewardPageSize] = useState(6);
   const [confirmSaveRewardOpen, setConfirmSaveRewardOpen] = useState(false);
@@ -302,6 +469,29 @@ export default function MerchantDashboard() {
   const [savingReward, setSavingReward] = useState(false);
   const [deletingReward, setDeletingReward] = useState(false);
   const [togglingRewardId, setTogglingRewardId] = useState(null);
+
+  // Estados de Equipo / Roles (CRUD + Select2 + Paginado + Estados de carga)
+  const [staffSelectFilter, setStaffSelectFilter] = useState('');
+  const [staffRoleFilter, setStaffRoleFilter] = useState('all'); // 'all' | 'store_manager' | 'supervisor' | 'cashier'
+  const [staffStatusFilter, setStaffStatusFilter] = useState('all'); // 'all' | 'active' | 'inactive'
+  const [staffPage, setStaffPage] = useState(1);
+  const [staffPageSize, setStaffPageSize] = useState(6);
+
+  const [staffModalOpen, setStaffModalOpen] = useState(false);
+  const [editingStaff, setEditingStaff] = useState(null);
+  const [staffForm, setStaffForm] = useState({
+    full_name: '',
+    username: '',
+    password: '',
+    role: 'cashier',
+    is_active: true,
+  });
+  const [confirmSaveStaffOpen, setConfirmSaveStaffOpen] = useState(false);
+  const [deleteStaffTarget, setDeleteStaffTarget] = useState(null);
+
+  const [savingStaff, setSavingStaff] = useState(false);
+  const [deletingStaff, setDeletingStaff] = useState(false);
+  const [togglingStaffId, setTogglingStaffId] = useState(null);
 
   // Estado de Movimientos (Paginado + Filtro Select2)
   const [allCustomers, setAllCustomers] = useState([]);
@@ -348,10 +538,12 @@ export default function MerchantDashboard() {
       });
       apiRequest('/api/merchant/overview').then(setOverview);
       apiRequest('/api/merchant/rewards').then(setRewards);
-      apiRequest('/api/merchant/cashiers').then(setCashiers);
       apiRequest('/api/merchant/customers?all_records=true').then((res) => setAllCustomers(res.items || []));
+      if (canManageAll) {
+        apiRequest('/api/merchant/cashiers').then(setCashiers);
+      }
     }
-  }, [business]);
+  }, [business, canManageAll]);
 
   // Cargar movimientos paginados
   const loadTransactions = useCallback(() => {
@@ -474,7 +666,7 @@ export default function MerchantDashboard() {
     }
   };
 
-  // CRUD Beneficios
+  // --- CRUD Beneficios ---
   const openCreateRewardModal = () => {
     setEditingReward(null);
     setRewardForm({
@@ -572,25 +764,107 @@ export default function MerchantDashboard() {
     }
   };
 
-  const handleAddCashier = async (e) => {
+  // --- CRUD Equipo / Roles ---
+  const openCreateStaffModal = () => {
+    setEditingStaff(null);
+    setStaffForm({
+      full_name: '',
+      username: '',
+      password: '',
+      role: 'cashier',
+      is_active: true,
+    });
+    setError('');
+    setStaffModalOpen(true);
+  };
+
+  const openEditStaffModal = (member) => {
+    setEditingStaff(member);
+    setStaffForm({
+      full_name: member.full_name,
+      username: member.username,
+      password: '',
+      role: member.role || 'cashier',
+      is_active: member.is_active,
+    });
+    setError('');
+    setStaffModalOpen(true);
+  };
+
+  const handleRequestConfirmStaff = (e) => {
     e.preventDefault();
+    if (savingStaff) return;
+    setError('');
+    setConfirmSaveStaffOpen(true);
+  };
+
+  const handleConfirmSaveStaff = async () => {
+    if (savingStaff) return;
+    setSavingStaff(true);
     setError('');
     try {
-      const created = await apiRequest('/api/merchant/cashiers', {
-        method: 'POST',
-        body: JSON.stringify(newCashier),
-      });
-      setCashiers([...cashiers, created]);
-      setNewCashier({ full_name: '', username: '', password: '' });
-      notify('Cajero habilitado');
+      if (editingStaff) {
+        const payload = {
+          full_name: staffForm.full_name,
+          username: staffForm.username,
+          role: staffForm.role,
+          is_active: staffForm.is_active,
+          password: staffForm.password.trim() ? staffForm.password : null,
+        };
+        const updated = await apiRequest(`/api/merchant/cashiers/${editingStaff.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        setCashiers((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+        notify('Integrante actualizado correctamente');
+      } else {
+        const created = await apiRequest('/api/merchant/cashiers', {
+          method: 'POST',
+          body: JSON.stringify(staffForm),
+        });
+        setCashiers((prev) => [created, ...prev]);
+        notify('Integrante creado y habilitado');
+      }
+      setConfirmSaveStaffOpen(false);
+      setStaffModalOpen(false);
+      setEditingStaff(null);
     } catch (err) {
+      setConfirmSaveStaffOpen(false);
       setError(err.message);
+    } finally {
+      setSavingStaff(false);
     }
   };
 
   const handleToggleCashier = async (id) => {
-    const updated = await apiRequest(`/api/merchant/cashiers/${id}/toggle`, { method: 'PATCH' });
-    setCashiers(cashiers.map((c) => (c.id === id ? updated : c)));
+    if (togglingStaffId === id) return;
+    setTogglingStaffId(id);
+    try {
+      const updated = await apiRequest(`/api/merchant/cashiers/${id}/toggle`, { method: 'PATCH' });
+      setCashiers((prev) => prev.map((c) => (c.id === id ? updated : c)));
+      notify(updated.is_active ? 'Acceso activado' : 'Acceso suspendido');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setTogglingStaffId(null);
+    }
+  };
+
+  const handleConfirmDeleteStaff = async () => {
+    if (!deleteStaffTarget || deletingStaff) return;
+    setDeletingStaff(true);
+    setError('');
+    try {
+      await apiRequest(`/api/merchant/cashiers/${deleteStaffTarget.id}`, { method: 'DELETE' });
+      setCashiers((prev) => prev.filter((c) => c.id !== deleteStaffTarget.id));
+      if (staffSelectFilter === deleteStaffTarget.id) setStaffSelectFilter('');
+      setDeleteStaffTarget(null);
+      notify('Integrante eliminado correctamente');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDeletingStaff(false);
+    }
   };
 
   const formatDateTime = (iso) => {
@@ -606,13 +880,15 @@ export default function MerchantDashboard() {
     }
   };
 
-  const navItems = [
-    { id: 'overview', label: 'Resumen', icon: LayoutDashboard },
-    { id: 'brand', label: 'Diseño y Reglas', icon: Palette },
-    { id: 'rewards', label: 'Beneficios', icon: Gift },
-    { id: 'cashiers', label: 'Equipo / Cajeros', icon: Users },
-    { id: 'qr', label: 'QR de Mostrador', icon: QrCode },
+  // Navegación filtrada según el rol del usuario logueado
+  const allNavItems = [
+    { id: 'overview', label: 'Resumen', icon: LayoutDashboard, roles: ['merchant_owner', 'store_manager', 'supervisor'] },
+    { id: 'brand', label: 'Diseño y Reglas', icon: Palette, roles: ['merchant_owner', 'store_manager'] },
+    { id: 'rewards', label: 'Beneficios', icon: Gift, roles: ['merchant_owner', 'store_manager', 'supervisor'] },
+    { id: 'cashiers', label: 'Equipo y Roles', icon: Users, roles: ['merchant_owner', 'store_manager'] },
+    { id: 'qr', label: 'QR de Mostrador', icon: QrCode, roles: ['merchant_owner', 'store_manager', 'supervisor'] },
   ];
+  const navItems = allNavItems.filter((item) => item.roles.includes(user?.role));
 
   return (
     <div className="min-h-screen bg-[#060911] text-slate-100 flex flex-col md:flex-row">
@@ -653,7 +929,9 @@ export default function MerchantDashboard() {
             )}
             <div className="min-w-0">
               <div className="font-semibold text-sm truncate">{business.name}</div>
-              <div className="text-[11px] text-slate-400">Panel de Comercio</div>
+              <div className="text-[11px] text-slate-400 truncate">
+                {user?.full_name} · <span className="text-emerald-400 font-medium">{ALL_ROLE_LABELS[user?.role] || 'Panel'}</span>
+              </div>
             </div>
           </div>
 
@@ -910,8 +1188,8 @@ export default function MerchantDashboard() {
           </div>
         )}
 
-        {/* TAB 2: DISEÑO Y REGLAS */}
-        {tab === 'brand' && (
+        {/* TAB 2: DISEÑO Y REGLAS (Solo Dueño y Admin Local) */}
+        {tab === 'brand' && canManageAll && (
           <div className="grid grid-cols-1 xl:grid-cols-5 gap-8 items-start">
             <form onSubmit={handleSaveSettings} className="xl:col-span-3 bg-slate-900/80 border border-slate-800 rounded-2xl p-6 space-y-6">
               <div>
@@ -919,7 +1197,6 @@ export default function MerchantDashboard() {
                 <p className="text-xs text-slate-400">Elige una paleta rápida o ajusta los colores exactos de tu marca</p>
               </div>
 
-              {/* Paletas de 1 clic */}
               <div>
                 <label className="text-xs text-slate-400 flex items-center gap-1.5 mb-2">
                   <Sparkles className="w-3.5 h-3.5 text-emerald-400" /> Combinaciones recomendadas
@@ -940,7 +1217,6 @@ export default function MerchantDashboard() {
                 </div>
               </div>
 
-              {/* Logo y Colores */}
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
                 <div>
                   <label className="text-xs text-slate-400 block mb-1">Logo</label>
@@ -972,7 +1248,6 @@ export default function MerchantDashboard() {
 
               <hr className="border-slate-800" />
 
-              {/* Selector Principal: ¿Puntos o Sellos? */}
               <div>
                 <h2 className="text-sm font-semibold mb-3">1. Tipo de Tarjeta de Fidelidad</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -999,7 +1274,6 @@ export default function MerchantDashboard() {
                 </div>
               </div>
 
-              {/* Configuración específica según Puntos o Sellos */}
               <div className="bg-slate-950/70 border border-slate-800/80 rounded-2xl p-4 space-y-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                   2. Reglas de {isStamps ? 'Sellos' : 'Puntos'}
@@ -1185,7 +1459,6 @@ export default function MerchantDashboard() {
 
           return (
             <div className="space-y-6">
-              {/* Encabezado con acción principal */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h1 className="text-xl font-bold">Catálogo de Beneficios</h1>
@@ -1202,7 +1475,6 @@ export default function MerchantDashboard() {
                 </button>
               </div>
 
-              {/* Resumen rápido del catálogo */}
               <div className="grid grid-cols-3 gap-3">
                 <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4">
                   <div className="text-[11px] text-slate-400">Total creados</div>
@@ -1218,7 +1490,6 @@ export default function MerchantDashboard() {
                 </div>
               </div>
 
-              {/* Contenedor principal con Select2, filtros de estado y tarjetas */}
               <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-5">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                   <RewardSelect2
@@ -1256,7 +1527,6 @@ export default function MerchantDashboard() {
                   </div>
                 </div>
 
-                {/* Grid de Beneficios */}
                 {paginatedRewards.length === 0 ? (
                   <div className="py-12 text-center border border-dashed border-slate-800 rounded-2xl space-y-2">
                     <Gift className="w-8 h-8 text-slate-600 mx-auto" />
@@ -1312,7 +1582,6 @@ export default function MerchantDashboard() {
                             </span>
                           </div>
 
-                          {/* Pie de tarjeta: Switch Activo/Inactivo + Editar + Eliminar */}
                           <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between">
                             <button
                               type="button"
@@ -1365,7 +1634,6 @@ export default function MerchantDashboard() {
                   </div>
                 )}
 
-                {/* Paginación de Beneficios */}
                 {filteredRewards.length > 0 && (
                   <div className="pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400">
                     <div className="flex items-center gap-3">
@@ -1414,61 +1682,297 @@ export default function MerchantDashboard() {
           );
         })()}
 
-        {/* TAB 4: CAJEROS */}
-        {tab === 'cashiers' && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <form onSubmit={handleAddCashier} autoComplete="off" className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 space-y-3 h-fit">
-              <h2 className="font-semibold text-base">Nuevo Cajero</h2>
-              <p className="text-xs text-slate-400">Acceso restringido únicamente al escáner de puntos y canjes.</p>
-              <input
-                required
-                placeholder="Nombre del empleado"
-                value={newCashier.full_name}
-                onChange={(e) => setNewCashier({ ...newCashier, full_name: e.target.value })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
-              />
-              <input
-                required
-                autoComplete="new-username"
-                placeholder="Usuario (ej. caja_turno1)"
-                value={newCashier.username}
-                onChange={(e) => setNewCashier({ ...newCashier, username: e.target.value })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
-              />
-              <input
-                type="password"
-                required
-                autoComplete="new-password"
-                placeholder="Contraseña (mín. 8 car., Mayús y Núm)"
-                value={newCashier.password}
-                onChange={(e) => setNewCashier({ ...newCashier, password: e.target.value })}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
-              />
-              <button type="submit" className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-sm cursor-pointer">
-                Crear Usuario Cajero
-              </button>
-            </form>
+        {/* TAB 4: EQUIPO Y ROLES REDISEÑADO */}
+        {tab === 'cashiers' && canManageAll && (() => {
+          const filteredStaff = cashiers.filter((c) => {
+            if (staffSelectFilter && c.id !== staffSelectFilter) return false;
+            if (staffRoleFilter !== 'all' && c.role !== staffRoleFilter) return false;
+            if (staffStatusFilter === 'active' && !c.is_active) return false;
+            if (staffStatusFilter === 'inactive' && c.is_active) return false;
+            return true;
+          });
 
-            <div className="md:col-span-2 space-y-3">
-              {cashiers.map((c) => (
-                <div key={c.id} className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
-                  <div>
-                    <div className="font-semibold">{c.full_name}</div>
-                    <div className="text-xs text-slate-400 font-mono">@{c.username}</div>
-                  </div>
-                  <button
-                    onClick={() => handleToggleCashier(c.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
-                      c.is_active ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/15 text-red-300'
-                    }`}
-                  >
-                    <Power className="w-3.5 h-3.5" /> {c.is_active ? 'Habilitado' : 'Bloqueado'}
-                  </button>
+          const totalStaffPages = Math.max(1, Math.ceil(filteredStaff.length / staffPageSize));
+          const safeStaffPage = Math.min(staffPage, totalStaffPages);
+          const paginatedStaff = filteredStaff.slice(
+            (safeStaffPage - 1) * staffPageSize,
+            safeStaffPage * staffPageSize
+          );
+
+          const activeStaffCount = cashiers.filter((c) => c.is_active).length;
+
+          return (
+            <div className="space-y-6">
+              {/* Encabezado con acción principal */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h1 className="text-xl font-bold">Equipo y Roles Predefinidos</h1>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Asigna accesos con permisos específicos para cajeros, supervisores y administradores del local
+                  </p>
                 </div>
-              ))}
+                <button
+                  type="button"
+                  onClick={openCreateStaffModal}
+                  className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-4 py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/10 cursor-pointer transition self-start sm:self-auto"
+                >
+                  <UserPlus className="w-4 h-4" /> Nuevo Integrante
+                </button>
+              </div>
+
+              {/* Resumen rápido + Guía de roles */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                {Object.values(STAFF_ROLES).map((roleInfo) => {
+                  const countByRole = cashiers.filter((c) => c.role === roleInfo.id).length;
+                  return (
+                    <div
+                      key={roleInfo.id}
+                      className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 flex flex-col justify-between gap-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${roleInfo.badgeClass}`}>
+                          {roleInfo.label}
+                        </span>
+                        <span className="text-lg font-extrabold text-slate-100">{countByRole}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-400 leading-relaxed">{roleInfo.description}</p>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Contenedor principal con Select2, filtros por rol/estado y tarjetas */}
+              <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-5">
+                <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+                  <StaffSelect2
+                    staffList={cashiers}
+                    value={staffSelectFilter}
+                    onChange={(val) => {
+                      setStaffSelectFilter(val);
+                      setStaffPage(1);
+                    }}
+                  />
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Filtro por Rol */}
+                    <div className="flex bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs overflow-x-auto">
+                      {[
+                        { id: 'all', label: 'Todos los roles' },
+                        { id: 'store_manager', label: 'Admin' },
+                        { id: 'supervisor', label: 'Supervisor' },
+                        { id: 'cashier', label: 'Cajero' },
+                      ].map((rf) => (
+                        <button
+                          key={rf.id}
+                          type="button"
+                          onClick={() => {
+                            setStaffRoleFilter(rf.id);
+                            setStaffPage(1);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg font-medium whitespace-nowrap cursor-pointer transition ${
+                            staffRoleFilter === rf.id
+                              ? 'bg-slate-800 text-white'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {rf.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Filtro por Estado */}
+                    <div className="flex bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs">
+                      {[
+                        { id: 'all', label: `Todos (${cashiers.length})` },
+                        { id: 'active', label: `Activos (${activeStaffCount})` },
+                        { id: 'inactive', label: 'Inactivos' },
+                      ].map((st) => (
+                        <button
+                          key={st.id}
+                          type="button"
+                          onClick={() => {
+                            setStaffStatusFilter(st.id);
+                            setStaffPage(1);
+                          }}
+                          className={`px-2.5 py-1.5 rounded-lg font-medium whitespace-nowrap cursor-pointer transition ${
+                            staffStatusFilter === st.id
+                              ? 'bg-slate-800 text-white'
+                              : 'text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          {st.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Grid de Integrantes */}
+                {paginatedStaff.length === 0 ? (
+                  <div className="py-12 text-center border border-dashed border-slate-800 rounded-2xl space-y-2">
+                    <Users className="w-8 h-8 text-slate-600 mx-auto" />
+                    <p className="text-xs font-medium text-slate-300">
+                      {cashiers.length === 0
+                        ? 'Todavía no agregaste integrantes a tu equipo'
+                        : 'No hay integrantes que coincidan con los filtros'}
+                    </p>
+                    {cashiers.length === 0 && (
+                      <button
+                        type="button"
+                        onClick={openCreateStaffModal}
+                        className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" /> Crear el primer usuario
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {paginatedStaff.map((member) => {
+                      const isToggling = togglingStaffId === member.id;
+                      const roleInfo = STAFF_ROLES[member.role] || STAFF_ROLES.cashier;
+                      return (
+                        <div
+                          key={member.id}
+                          className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 transition ${
+                            member.is_active
+                              ? 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
+                              : 'bg-slate-950/40 border-slate-800/60 opacity-70'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div
+                                className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold text-sm shrink-0 ${
+                                  member.is_active
+                                    ? 'bg-emerald-500/10 text-emerald-400'
+                                    : 'bg-slate-800 text-slate-500'
+                                }`}
+                              >
+                                {member.full_name?.[0]?.toUpperCase() || 'U'}
+                              </div>
+                              <div className="min-w-0">
+                                <h3 className="font-semibold text-sm text-slate-100 truncate">{member.full_name}</h3>
+                                <div className="text-xs text-slate-400 font-mono truncate">@{member.username}</div>
+                                <div className="flex flex-wrap gap-1 mt-2">
+                                  {roleInfo.permissions.map((perm) => (
+                                    <span
+                                      key={perm}
+                                      className="text-[10px] px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-slate-400"
+                                    >
+                                      {perm}
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+
+                            <span className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0 ${roleInfo.badgeClass}`}>
+                              {roleInfo.shortLabel}
+                            </span>
+                          </div>
+
+                          {/* Pie de tarjeta: Switch Activo/Inactivo + Editar + Eliminar */}
+                          <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between">
+                            <button
+                              type="button"
+                              disabled={isToggling}
+                              onClick={() => handleToggleCashier(member.id)}
+                              className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                            >
+                              <span
+                                className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                                  member.is_active ? 'bg-emerald-500 justify-end' : 'bg-slate-700 justify-start'
+                                }`}
+                              >
+                                <span className="w-4 h-4 rounded-full bg-white shadow" />
+                              </span>
+                              {isToggling ? (
+                                <span className="inline-flex items-center gap-1 text-slate-400">
+                                  <Loader2 className="w-3 h-3 animate-spin" /> Actualizando...
+                                </span>
+                              ) : (
+                                <span className={member.is_active ? 'text-emerald-300' : 'text-slate-400'}>
+                                  {member.is_active ? 'Activo' : 'Inactivo'}
+                                </span>
+                              )}
+                            </button>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isToggling}
+                                onClick={() => openEditStaffModal(member)}
+                                title="Editar usuario y rol"
+                                className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer transition"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isToggling}
+                                onClick={() => setDeleteStaffTarget(member)}
+                                title="Eliminar integrante"
+                                className="p-2 rounded-xl bg-slate-900 hover:bg-red-500/15 border border-slate-800 hover:border-red-500/30 text-slate-400 hover:text-red-300 disabled:opacity-40 cursor-pointer transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Paginación de Equipo */}
+                {filteredStaff.length > 0 && (
+                  <div className="pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400">
+                    <div className="flex items-center gap-3">
+                      <span>
+                        Mostrando <strong className="text-slate-200">{paginatedStaff.length}</strong> de{' '}
+                        <strong className="text-slate-200">{filteredStaff.length}</strong> · Página{' '}
+                        <strong className="text-slate-200">{safeStaffPage}</strong> de{' '}
+                        <strong className="text-slate-200">{totalStaffPages}</strong>
+                      </span>
+                      <select
+                        value={staffPageSize}
+                        onChange={(e) => {
+                          setStaffPageSize(Number(e.target.value));
+                          setStaffPage(1);
+                        }}
+                        className="bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-slate-300"
+                      >
+                        <option value={6}>6 / pág</option>
+                        <option value={12}>12 / pág</option>
+                        <option value={24}>24 / pág</option>
+                      </select>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={safeStaffPage <= 1}
+                        onClick={() => setStaffPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" /> Anterior
+                      </button>
+                      <button
+                        type="button"
+                        disabled={safeStaffPage >= totalStaffPages}
+                        onClick={() => setStaffPage((p) => Math.min(totalStaffPages, p + 1))}
+                        className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                      >
+                        Siguiente <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* TAB 5: QR DE MOSTRADOR */}
         {tab === 'qr' && (
@@ -1781,6 +2285,232 @@ export default function MerchantDashboard() {
                 className="flex-1 bg-red-500 hover:bg-red-400 disabled:opacity-70 disabled:cursor-not-allowed text-white font-semibold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer"
               >
                 {deletingReward ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Eliminando...</span>
+                  </>
+                ) : (
+                  'Sí, eliminar'
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CREAR / EDITAR INTEGRANTE DEL EQUIPO */}
+      {staffModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h2 className="text-base font-bold flex items-center gap-2">
+                <Shield className="w-4 h-4 text-emerald-400" />
+                {editingStaff ? 'Editar Integrante y Rol' : 'Nuevo Integrante del Equipo'}
+              </h2>
+              <button
+                type="button"
+                disabled={savingStaff}
+                onClick={() => setStaffModalOpen(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRequestConfirmStaff} autoComplete="off" className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs text-slate-400 block mb-1">Nombre completo</label>
+                  <input
+                    required
+                    disabled={savingStaff}
+                    value={staffForm.full_name}
+                    onChange={(e) => setStaffForm({ ...staffForm, full_name: e.target.value })}
+                    placeholder="Ej. María González"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500 disabled:opacity-60"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-slate-400 block mb-1">Usuario de acceso</label>
+                  <input
+                    required
+                    disabled={savingStaff}
+                    autoComplete="new-username"
+                    value={staffForm.username}
+                    onChange={(e) => setStaffForm({ ...staffForm, username: e.target.value.replace(/\s+/g, '') })}
+                    placeholder="Ej. maria_caja"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm font-mono focus:outline-none focus:border-emerald-500 disabled:opacity-60"
+                  />
+                </div>
+              </div>
+
+              {/* Selector de Rol Predefinido */}
+              <div>
+                <label className="text-xs text-slate-400 block mb-2">Rol predefinido y permisos</label>
+                <div className="space-y-2">
+                  {Object.values(STAFF_ROLES).map((roleOpt) => {
+                    const selected = staffForm.role === roleOpt.id;
+                    return (
+                      <button
+                        key={roleOpt.id}
+                        type="button"
+                        disabled={savingStaff}
+                        onClick={() => setStaffForm({ ...staffForm, role: roleOpt.id })}
+                        className={`w-full text-left p-3.5 rounded-2xl border transition cursor-pointer disabled:opacity-60 ${
+                          selected
+                            ? 'border-emerald-500 bg-emerald-500/10'
+                            : 'border-slate-800 bg-slate-950/80 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-xs text-slate-100">{roleOpt.label}</span>
+                          <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${roleOpt.badgeClass}`}>
+                            {roleOpt.shortLabel}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 mt-1">{roleOpt.description}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs text-slate-400 flex items-center gap-1.5 mb-1">
+                  <KeyRound className="w-3.5 h-3.5 text-slate-500" />
+                  {editingStaff ? 'Nueva contraseña (dejar vacío para mantener actual)' : 'Contraseña de acceso'}
+                </label>
+                <input
+                  type="password"
+                  required={!editingStaff}
+                  disabled={savingStaff}
+                  autoComplete="new-password"
+                  value={staffForm.password}
+                  onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                  placeholder="Mín. 8 caracteres, 1 mayúscula y 1 número"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500 disabled:opacity-60"
+                />
+              </div>
+
+              <label className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 cursor-pointer">
+                <span className="text-xs text-slate-300">Cuenta activa (puede iniciar sesión)</span>
+                <input
+                  type="checkbox"
+                  disabled={savingStaff}
+                  checked={staffForm.is_active}
+                  onChange={(e) => setStaffForm({ ...staffForm, is_active: e.target.checked })}
+                  className="accent-emerald-500 w-4 h-4"
+                />
+              </label>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={savingStaff}
+                  onClick={() => setStaffModalOpen(false)}
+                  className="flex-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingStaff}
+                  className="flex-1 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
+                >
+                  {editingStaff ? 'Guardar Cambios' : 'Crear Integrante'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CONFIRMAR CREACIÓN / EDICIÓN DE INTEGRANTE */}
+      {confirmSaveStaffOpen && (
+        <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-3xl p-6 space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold text-slate-100">
+              {editingStaff ? '¿Confirmar cambios del usuario?' : '¿Confirmar nuevo integrante?'}
+            </h3>
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Nombre:</span>
+                <span className="font-semibold text-slate-100 text-right">{staffForm.full_name}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Usuario:</span>
+                <span className="font-mono text-slate-200">@{staffForm.username}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Rol asignado:</span>
+                <span className="font-semibold text-emerald-400">
+                  {STAFF_ROLES[staffForm.role]?.label || staffForm.role}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Estado:</span>
+                <span className={staffForm.is_active ? 'text-emerald-300' : 'text-slate-400'}>
+                  {staffForm.is_active ? 'Activo' : 'Inactivo'}
+                </span>
+              </div>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={savingStaff}
+                onClick={() => setConfirmSaveStaffOpen(false)}
+                className="flex-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
+              >
+                Volver a revisar
+              </button>
+              <button
+                type="button"
+                disabled={savingStaff}
+                onClick={handleConfirmSaveStaff}
+                className="flex-1 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-70 disabled:cursor-not-allowed text-slate-950 font-semibold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {savingStaff ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Procesando...</span>
+                  </>
+                ) : editingStaff ? (
+                  'Sí, actualizar'
+                ) : (
+                  'Sí, crear'
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CONFIRMAR ELIMINACIÓN DE INTEGRANTE */}
+      {deleteStaffTarget && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold text-slate-100">¿Eliminar integrante?</h3>
+            <p className="text-xs text-slate-400">
+              Vas a revocar el acceso y eliminar a{' '}
+              <strong className="text-slate-200">{deleteStaffTarget.full_name}</strong> (
+              <span className="font-mono">@{deleteStaffTarget.username}</span>). Los movimientos registrados anteriormente en caja se mantendrán en el historial.
+            </p>
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingStaff}
+                onClick={() => setDeleteStaffTarget(null)}
+                className="flex-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingStaff}
+                onClick={handleConfirmDeleteStaff}
+                className="flex-1 bg-red-500 hover:bg-red-400 disabled:opacity-70 disabled:cursor-not-allowed text-white font-semibold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {deletingStaff ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
                     <span>Eliminando...</span>

@@ -40,7 +40,7 @@ export default function App() {
           <Route
             path="/merchant"
             element={
-              <ProtectedRoute allowedRoles={['merchant_owner']}>
+              <ProtectedRoute allowedRoles={['merchant_owner', 'store_manager', 'supervisor']}>
                 <MerchantDashboard />
               </ProtectedRoute>
             }
@@ -48,7 +48,7 @@ export default function App() {
           <Route
             path="/pos"
             element={
-              <ProtectedRoute allowedRoles={['merchant_owner', 'cashier']}>
+              <ProtectedRoute allowedRoles={['merchant_owner', 'store_manager', 'supervisor', 'cashier']}>
                 <PosScannerPage />
               </ProtectedRoute>
             }
