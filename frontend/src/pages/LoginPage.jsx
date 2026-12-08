@@ -40,7 +40,7 @@ export default function LoginPage() {
           <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-4">
             <ShieldCheck className="w-6 h-6" />
           </div>
-          <h1 className="text-2xl font-bold tracking-tight">LoyaltyCloud</h1>
+          <h1 className="text-2xl font-bold tracking-tight">FidelizApp</h1>
           <p className="text-sm text-slate-400 mt-1">Ingresa con tu cuenta de administrador, comercio o caja</p>
         </div>
 
