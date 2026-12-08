@@ -1572,7 +1572,7 @@ export default function MerchantDashboard() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveReward} className="space-y-4">
+            <form onSubmit={handleRequestConfirmReward} className="space-y-4">
               <div>
                 <label className="text-xs text-slate-400 block mb-1">Nombre del premio</label>
                 <input
@@ -1638,6 +1638,53 @@ export default function MerchantDashboard() {
           </div>
         </div>
       )}
+
+      {/* MODAL CONFIRMAR CREACIÓN / EDICIÓN DE BENEFICIO */}
+      {confirmSaveRewardOpen && (
+        <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-3xl p-6 space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold text-slate-100">
+              {editingReward ? '¿Confirmar cambios del beneficio?' : '¿Confirmar nuevo beneficio?'}
+            </h3>
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Premio:</span>
+                <span className="font-semibold text-slate-100 text-right">{rewardForm.title}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Costo:</span>
+                <span className="font-bold text-emerald-400">
+                  {rewardForm.points_cost} {unitPlural}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Estado:</span>
+                <span className={rewardForm.is_active ? 'text-emerald-300' : 'text-slate-400'}>
+                  {rewardForm.is_active ? 'Activo y visible' : 'Pausado'}
+                </span>
+              </div>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmSaveRewardOpen(false)}
+                className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
+              >
+                Volver a revisar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSaveReward}
+                className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
+              >
+                {editingReward ? 'Sí, actualizar' : 'Sí, crear'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CONFIRMAR ELIMINACIÓN DE BENEFICIO */}
 
       {/* MODAL CONFIRMAR ELIMINACIÓN DE BENEFICIO */}
       {deleteRewardTarget && (
