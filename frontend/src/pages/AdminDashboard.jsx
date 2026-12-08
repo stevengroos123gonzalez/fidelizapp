@@ -211,12 +211,15 @@ export default function AdminDashboard() {
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [resettingPwd, setResettingPwd] = useState(false);
 
-  // Modal Ficha 360° de Comercio
+  // Modal Ficha 360° de Comercio (con buscador y paginación interna)
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailData, setDetailData] = useState(null);
   const [detailSubTab, setDetailSubTab] = useState('staff'); // 'staff' | 'rewards' | 'cards' | 'transactions'
+  const [detailSearch, setDetailSearch] = useState('');
+  const [detailPage, setDetailPage] = useState(1);
   const [togglingUserId, setTogglingUserId] = useState(null);
+  const DETAIL_PAGE_SIZE = 6;
 
   // Auditoría de Seguridad
   const [auditBizFilter, setAuditBizFilter] = useState('');
@@ -279,6 +282,8 @@ export default function AdminDashboard() {
   // Abrir Ficha 360° de un Comercio
   const openBusinessDetail = async (bizId, initialTab = 'staff') => {
     setDetailSubTab(initialTab);
+    setDetailSearch('');
+    setDetailPage(1);
     setDetailModalOpen(true);
     setDetailLoading(true);
     setDetailData(null);
@@ -1347,229 +1352,330 @@ export default function AdminDashboard() {
               </div>
             ) : (
               <>
-                {/* Sub-navegación de la Ficha */}
-                <div className="flex flex-wrap gap-1.5 bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs shrink-0">
-                  {[
-                    { id: 'staff', label: `Equipo (${detailData.staff.length})`, icon: Users },
-                    { id: 'rewards', label: `Beneficios (${detailData.rewards.length})`, icon: Gift },
-                    { id: 'cards', label: `Tarjetas (${detailData.cards.length})`, icon: CreditCard },
-                    { id: 'transactions', label: `Movimientos (${detailData.recent_transactions.length})`, icon: Activity },
-                  ].map(({ id, label, icon: Icon }) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => setDetailSubTab(id)}
-                      className={`px-3 py-2 rounded-lg font-medium flex items-center gap-1.5 cursor-pointer transition ${
-                        detailSubTab === id ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      <span>{label}</span>
-                    </button>
-                  ))}
+                {/* Sub-navegación + Buscador interno */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
+                  <div className="flex flex-wrap gap-1.5 bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs">
+                    {[
+                      { id: 'staff', label: `Equipo (${detailData.staff.length})`, icon: Users },
+                      { id: 'rewards', label: `Beneficios (${detailData.rewards.length})`, icon: Gift },
+                      {
+                        id: 'cards',
+                        label: `Tarjetas (${detailData.total_cards ?? detailData.cards.length})`,
+                        icon: CreditCard,
+                      },
+                      {
+                        id: 'transactions',
+                        label: `Movimientos (${detailData.total_transactions ?? detailData.recent_transactions.length})`,
+                        icon: Activity,
+                      },
+                    ].map(({ id, label, icon: Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setDetailSubTab(id);
+                          setDetailSearch('');
+                          setDetailPage(1);
+                        }}
+                        className={`px-3 py-2 rounded-lg font-medium flex items-center gap-1.5 cursor-pointer transition ${
+                          detailSubTab === id ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative w-full sm:w-64">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={detailSearch}
+                      onChange={(e) => {
+                        setDetailSearch(e.target.value);
+                        setDetailPage(1);
+                      }}
+                      placeholder="Buscar en esta pestaña..."
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
                 </div>
 
-                {/* Contenido desplazable de la Ficha */}
-                <div className="overflow-y-auto flex-1 pr-1 space-y-3">
-                  {/* SUB-TAB 1: EQUIPO Y USUARIOS */}
-                  {detailSubTab === 'staff' && (
-                    <div className="space-y-2.5">
-                      {detailData.staff.map((u) => {
-                        const badge = ROLE_BADGES[u.role] || ROLE_BADGES.cashier;
-                        const isToggling = togglingUserId === u.id;
-                        return (
-                          <div
-                            key={u.id}
-                            className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                          >
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-semibold text-sm text-slate-100">{u.full_name}</span>
-                                <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${badge.cls}`}>
-                                  {badge.label}
-                                </span>
-                                <span
-                                  className={`text-[10px] px-2 py-0.5 rounded-full ${
-                                    u.is_active ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'
-                                  }`}
-                                >
-                                  {u.is_active ? 'Activo' : 'Suspendido'}
-                                </span>
-                                {u.is_locked && (
-                                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300">
-                                    Bloqueado por intentos
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-xs text-slate-400 font-mono mt-0.5">@{u.username}</div>
-                            </div>
+                {/* Contenido paginado de la Ficha */}
+                {(() => {
+                  const q = detailSearch.toLowerCase().trim();
+                  const sourceList =
+                    detailSubTab === 'staff'
+                      ? detailData.staff.filter(
+                          (u) =>
+                            !q ||
+                            u.full_name.toLowerCase().includes(q) ||
+                            u.username.toLowerCase().includes(q)
+                        )
+                      : detailSubTab === 'rewards'
+                        ? detailData.rewards.filter(
+                            (r) =>
+                              !q ||
+                              r.title.toLowerCase().includes(q) ||
+                              (r.description || '').toLowerCase().includes(q)
+                          )
+                        : detailSubTab === 'cards'
+                          ? detailData.cards.filter(
+                              (c) =>
+                                !q ||
+                                c.customer_name.toLowerCase().includes(q) ||
+                                c.customer_phone.toLowerCase().includes(q) ||
+                                c.qr_token.toLowerCase().includes(q)
+                            )
+                          : detailData.recent_transactions.filter(
+                              (tx) =>
+                                !q ||
+                                tx.customer_name.toLowerCase().includes(q) ||
+                                (tx.note || '').toLowerCase().includes(q) ||
+                                (tx.processed_by || '').toLowerCase().includes(q)
+                            );
 
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setResetTarget({
-                                    id: u.id,
-                                    name: `${u.full_name} (@${u.username})`,
-                                    isOwner: false,
-                                  });
-                                  setNewPwd('');
-                                  setError('');
-                                }}
-                                className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer"
-                              >
-                                <KeyRound className="w-3.5 h-3.5 text-amber-400" /> Cambiar clave
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isToggling}
-                                onClick={() => handleToggleStaffFromAdmin(u)}
-                                className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
-                                  u.is_active
-                                    ? 'bg-red-500/10 text-red-300 hover:bg-red-500/20'
-                                    : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                                }`}
-                              >
-                                {isToggling ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                ) : u.is_locked ? (
-                                  <Unlock className="w-3.5 h-3.5" />
-                                ) : (
-                                  <Power className="w-3.5 h-3.5" />
-                                )}
-                                {u.is_locked ? 'Desbloquear' : u.is_active ? 'Suspender' : 'Activar'}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                  const totalPages = Math.max(1, Math.ceil(sourceList.length / DETAIL_PAGE_SIZE));
+                  const safePage = Math.min(detailPage, totalPages);
+                  const pagedItems = sourceList.slice(
+                    (safePage - 1) * DETAIL_PAGE_SIZE,
+                    safePage * DETAIL_PAGE_SIZE
+                  );
 
-                  {/* SUB-TAB 2: BENEFICIOS DEL COMERCIO */}
-                  {detailSubTab === 'rewards' && (
-                    <div className="space-y-2.5">
-                      {detailData.rewards.length === 0 ? (
-                        <p className="py-8 text-center text-xs text-slate-500">
-                          Este comercio aún no creó beneficios.
-                        </p>
-                      ) : (
-                        detailData.rewards.map((r) => {
-                          const unit = detailData.business.program_type === 'stamps' ? 'sellos' : 'pts';
-                          return (
-                            <div
-                              key={r.id}
-                              className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3"
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
-                                  <Award className="w-4 h-4" />
-                                </div>
-                                <div className="min-w-0">
-                                  <div className="font-semibold text-sm text-slate-100 truncate">{r.title}</div>
-                                  <div className="text-xs text-slate-400 truncate">
-                                    {r.description || 'Sin descripción'}
-                                  </div>
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400">
-                                  {r.points_cost} {unit}
-                                </span>
-                                <span
-                                  className={`text-[11px] px-2 py-0.5 rounded-full ${
-                                    r.is_active ? 'bg-slate-800 text-slate-300' : 'bg-red-500/10 text-red-400'
-                                  }`}
-                                >
-                                  {r.is_active ? 'Activo' : 'Pausado'}
-                                </span>
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-
-                  {/* SUB-TAB 3: TARJETAS / CLIENTES AFILIADOS */}
-                  {detailSubTab === 'cards' && (
-                    <div className="overflow-x-auto border border-slate-800 rounded-2xl bg-slate-950">
-                      {detailData.cards.length === 0 ? (
-                        <p className="py-8 text-center text-xs text-slate-500">
-                          Aún no hay tarjetas emitidas en este comercio.
-                        </p>
-                      ) : (
-                        <table className="w-full text-left border-collapse text-xs">
-                          <thead>
-                            <tr className="border-b border-slate-800 text-[11px] uppercase text-slate-500">
-                              <th className="py-2.5 px-4">Cliente</th>
-                              <th className="py-2.5 px-4">Contacto</th>
-                              <th className="py-2.5 px-4">Token</th>
-                              <th className="py-2.5 px-4 text-right">Saldo</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-800/60">
-                            {detailData.cards.map((c) => {
-                              const unit = detailData.business.program_type === 'stamps' ? 'sellos' : 'pts';
-                              return (
-                                <tr key={c.id} className="hover:bg-slate-900/60">
-                                  <td className="py-2.5 px-4 font-medium text-slate-100">{c.customer_name}</td>
-                                  <td className="py-2.5 px-4 font-mono text-slate-400">{c.customer_phone}</td>
-                                  <td className="py-2.5 px-4 font-mono text-slate-500">{c.qr_token}</td>
-                                  <td className="py-2.5 px-4 text-right font-bold text-emerald-400">
-                                    {c.points_balance} {unit}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      )}
-                    </div>
-                  )}
-
-                  {/* SUB-TAB 4: ÚLTIMOS MOVIMIENTOS */}
-                  {detailSubTab === 'transactions' && (
-                    <div className="overflow-x-auto border border-slate-800 rounded-2xl bg-slate-950">
-                      {detailData.recent_transactions.length === 0 ? (
-                        <p className="py-8 text-center text-xs text-slate-500">
-                          Este comercio no tiene movimientos registrados.
-                        </p>
-                      ) : (
-                        <table className="w-full text-left border-collapse text-xs">
-                          <thead>
-                            <tr className="border-b border-slate-800 text-[11px] uppercase text-slate-500">
-                              <th className="py-2.5 px-4">Cliente</th>
-                              <th className="py-2.5 px-4">Detalle</th>
-                              <th className="py-2.5 px-4">Procesado por</th>
-                              <th className="py-2.5 px-4 text-right">Cantidad</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-800/60">
-                            {detailData.recent_transactions.map((tx) => {
-                              const unit = detailData.business.program_type === 'stamps' ? 'sellos' : 'pts';
-                              const isEarn = tx.tx_type === 'earn';
-                              return (
-                                <tr key={tx.id} className="hover:bg-slate-900/60">
-                                  <td className="py-2.5 px-4 font-medium text-slate-100">{tx.customer_name}</td>
-                                  <td className="py-2.5 px-4 text-slate-300">{tx.note}</td>
-                                  <td className="py-2.5 px-4 text-slate-400">{tx.processed_by}</td>
-                                  <td
-                                    className={`py-2.5 px-4 text-right font-bold ${
-                                      isEarn ? 'text-emerald-400' : 'text-indigo-400'
-                                    }`}
+                  return (
+                    <>
+                      <div className="overflow-y-auto flex-1 pr-1 space-y-3">
+                        {/* SUB-TAB 1: EQUIPO Y USUARIOS */}
+                        {detailSubTab === 'staff' && (
+                          <div className="space-y-2.5">
+                            {pagedItems.length === 0 ? (
+                              <p className="py-8 text-center text-xs text-slate-500">Sin resultados.</p>
+                            ) : (
+                              pagedItems.map((u) => {
+                                const badge = ROLE_BADGES[u.role] || ROLE_BADGES.cashier;
+                                const isToggling = togglingUserId === u.id;
+                                return (
+                                  <div
+                                    key={u.id}
+                                    className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                                   >
-                                    {isEarn ? `+${tx.points}` : `-${tx.points}`} {unit}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
+                                    <div>
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="font-semibold text-sm text-slate-100">{u.full_name}</span>
+                                        <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${badge.cls}`}>
+                                          {badge.label}
+                                        </span>
+                                        <span
+                                          className={`text-[10px] px-2 py-0.5 rounded-full ${
+                                            u.is_active ? 'bg-emerald-500/10 text-emerald-400' : 'bg-red-500/10 text-red-400'
+                                          }`}
+                                        >
+                                          {u.is_active ? 'Activo' : 'Suspendido'}
+                                        </span>
+                                        {u.is_locked && (
+                                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300">
+                                            Bloqueado por intentos
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="text-xs text-slate-400 font-mono mt-0.5">@{u.username}</div>
+                                    </div>
+
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setResetTarget({
+                                            id: u.id,
+                                            name: `${u.full_name} (@${u.username})`,
+                                            isOwner: false,
+                                          });
+                                          setNewPwd('');
+                                          setError('');
+                                        }}
+                                        className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs text-slate-200 flex items-center gap-1.5 cursor-pointer"
+                                      >
+                                        <KeyRound className="w-3.5 h-3.5 text-amber-400" /> Cambiar clave
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isToggling}
+                                        onClick={() => handleToggleStaffFromAdmin(u)}
+                                        className={`px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 cursor-pointer disabled:opacity-50 ${
+                                          u.is_active
+                                            ? 'bg-red-500/10 text-red-300 hover:bg-red-500/20'
+                                            : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                                        }`}
+                                      >
+                                        {isToggling ? (
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        ) : u.is_locked ? (
+                                          <Unlock className="w-3.5 h-3.5" />
+                                        ) : (
+                                          <Power className="w-3.5 h-3.5" />
+                                        )}
+                                        {u.is_locked ? 'Desbloquear' : u.is_active ? 'Suspender' : 'Activar'}
+                                      </button>
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+
+                        {/* SUB-TAB 2: BENEFICIOS DEL COMERCIO */}
+                        {detailSubTab === 'rewards' && (
+                          <div className="space-y-2.5">
+                            {pagedItems.length === 0 ? (
+                              <p className="py-8 text-center text-xs text-slate-500">Sin beneficios para mostrar.</p>
+                            ) : (
+                              pagedItems.map((r) => {
+                                const unit = detailData.business.program_type === 'stamps' ? 'sellos' : 'pts';
+                                return (
+                                  <div
+                                    key={r.id}
+                                    className="bg-slate-950 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3"
+                                  >
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center shrink-0">
+                                        <Award className="w-4 h-4" />
+                                      </div>
+                                      <div className="min-w-0">
+                                        <div className="font-semibold text-sm text-slate-100 truncate">{r.title}</div>
+                                        <div className="text-xs text-slate-400 truncate">
+                                          {r.description || 'Sin descripción'}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400">
+                                        {r.points_cost} {unit}
+                                      </span>
+                                      <span
+                                        className={`text-[11px] px-2 py-0.5 rounded-full ${
+                                          r.is_active ? 'bg-slate-800 text-slate-300' : 'bg-red-500/10 text-red-400'
+                                        }`}
+                                      >
+                                        {r.is_active ? 'Activo' : 'Pausado'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+
+                        {/* SUB-TAB 3: TARJETAS / CLIENTES AFILIADOS */}
+                        {detailSubTab === 'cards' && (
+                          <div className="overflow-x-auto border border-slate-800 rounded-2xl bg-slate-950">
+                            {pagedItems.length === 0 ? (
+                              <p className="py-8 text-center text-xs text-slate-500">Sin tarjetas para mostrar.</p>
+                            ) : (
+                              <table className="w-full text-left border-collapse text-xs">
+                                <thead>
+                                  <tr className="border-b border-slate-800 text-[11px] uppercase text-slate-500">
+                                    <th className="py-2.5 px-4">Cliente</th>
+                                    <th className="py-2.5 px-4">Contacto</th>
+                                    <th className="py-2.5 px-4">Token</th>
+                                    <th className="py-2.5 px-4 text-right">Saldo</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-800/60">
+                                  {pagedItems.map((c) => {
+                                    const unit = detailData.business.program_type === 'stamps' ? 'sellos' : 'pts';
+                                    return (
+                                      <tr key={c.id} className="hover:bg-slate-900/60">
+                                        <td className="py-2.5 px-4 font-medium text-slate-100">{c.customer_name}</td>
+                                        <td className="py-2.5 px-4 font-mono text-slate-400">{c.customer_phone}</td>
+                                        <td className="py-2.5 px-4 font-mono text-slate-500">{c.qr_token}</td>
+                                        <td className="py-2.5 px-4 text-right font-bold text-emerald-400">
+                                          {c.points_balance} {unit}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            )}
+                          </div>
+                        )}
+
+                        {/* SUB-TAB 4: MOVIMIENTOS */}
+                        {detailSubTab === 'transactions' && (
+                          <div className="overflow-x-auto border border-slate-800 rounded-2xl bg-slate-950">
+                            {pagedItems.length === 0 ? (
+                              <p className="py-8 text-center text-xs text-slate-500">Sin movimientos para mostrar.</p>
+                            ) : (
+                              <table className="w-full text-left border-collapse text-xs">
+                                <thead>
+                                  <tr className="border-b border-slate-800 text-[11px] uppercase text-slate-500">
+                                    <th className="py-2.5 px-4">Cliente</th>
+                                    <th className="py-2.5 px-4">Detalle</th>
+                                    <th className="py-2.5 px-4">Procesado por</th>
+                                    <th className="py-2.5 px-4 text-right">Cantidad</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-800/60">
+                                  {pagedItems.map((tx) => {
+                                    const unit = detailData.business.program_type === 'stamps' ? 'sellos' : 'pts';
+                                    const isEarn = tx.tx_type === 'earn';
+                                    return (
+                                      <tr key={tx.id} className="hover:bg-slate-900/60">
+                                        <td className="py-2.5 px-4 font-medium text-slate-100">{tx.customer_name}</td>
+                                        <td className="py-2.5 px-4 text-slate-300">{tx.note}</td>
+                                        <td className="py-2.5 px-4 text-slate-400">{tx.processed_by}</td>
+                                        <td
+                                          className={`py-2.5 px-4 text-right font-bold ${
+                                            isEarn ? 'text-emerald-400' : 'text-indigo-400'
+                                          }`}
+                                        >
+                                          {isEarn ? `+${tx.points}` : `-${tx.points}`} {unit}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Barra de Paginación del Modal */}
+                      {sourceList.length > 0 && (
+                        <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 shrink-0">
+                          <span>
+                            Mostrando <strong className="text-slate-200">{pagedItems.length}</strong> de{' '}
+                            <strong className="text-slate-200">{sourceList.length}</strong> · Página{' '}
+                            <strong className="text-slate-200">{safePage}</strong> de{' '}
+                            <strong className="text-slate-200">{totalPages}</strong>
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={safePage <= 1}
+                              onClick={() => setDetailPage((p) => Math.max(1, p - 1))}
+                              className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" /> Anterior
+                            </button>
+                            <button
+                              type="button"
+                              disabled={safePage >= totalPages}
+                              onClick={() => setDetailPage((p) => Math.min(totalPages, p + 1))}
+                              className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                            >
+                              Siguiente <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
                       )}
-                    </div>
-                  )}
-                </div>
+                    </>
+                  );
+                })()}
               </>
             )}
           </div>

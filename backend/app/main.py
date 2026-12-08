@@ -380,11 +380,14 @@ def get_business_detail_admin(
         for r in rewards_rows
     ]
 
+    # Conteos reales y tope de 500 registros recientes para evitar saturar el navegador
+    total_cards_count = db.query(LoyaltyCard).filter(LoyaltyCard.business_id == biz.id).count()
     card_rows = (
         db.query(LoyaltyCard, EndCustomer)
         .join(EndCustomer, LoyaltyCard.customer_id == EndCustomer.id)
         .filter(LoyaltyCard.business_id == biz.id)
         .order_by(LoyaltyCard.points_balance.desc(), LoyaltyCard.created_at.desc())
+        .limit(500)
         .all()
     )
     cards = [
@@ -399,6 +402,7 @@ def get_business_detail_admin(
         for c, cust in card_rows
     ]
 
+    total_transactions_count = db.query(PointTransaction).filter(PointTransaction.business_id == biz.id).count()
     tx_rows = (
         db.query(PointTransaction, LoyaltyCard, EndCustomer, AppUser)
         .join(LoyaltyCard, PointTransaction.card_id == LoyaltyCard.id)
@@ -406,7 +410,7 @@ def get_business_detail_admin(
         .outerjoin(AppUser, PointTransaction.processed_by == AppUser.id)
         .filter(PointTransaction.business_id == biz.id)
         .order_by(PointTransaction.created_at.desc())
-        .limit(25)
+        .limit(500)
         .all()
     )
     recent_transactions = [
@@ -427,7 +431,9 @@ def get_business_detail_admin(
         "staff": staff,
         "rewards": rewards,
         "cards": cards,
+        "total_cards": total_cards_count,
         "recent_transactions": recent_transactions,
+        "total_transactions": total_transactions_count,
     }
 
 
