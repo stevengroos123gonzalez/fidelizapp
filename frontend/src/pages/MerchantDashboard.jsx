@@ -1572,47 +1572,69 @@ export default function MerchantDashboard() {
               </button>
             </div>
 
-            {/* MODAL CONFIRMAR CREACIÓN / EDICIÓN DE BENEFICIO */}
-      {confirmSaveRewardOpen && (
-        <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-3xl p-6 space-y-4 shadow-2xl">
-            <h3 className="text-base font-bold text-slate-100">
-              {editingReward ? '¿Confirmar cambios del beneficio?' : '¿Confirmar nuevo beneficio?'}
-            </h3>
-            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-2 text-xs">
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-400">Premio:</span>
-                <span className="font-semibold text-slate-100 text-right">{rewardForm.title}</span>
+            <form onSubmit={handleSaveReward} className="space-y-4">
+              <div>
+                <label className="text-xs text-slate-400 block mb-1">Nombre del premio</label>
+                <input
+                  required
+                  value={rewardForm.title}
+                  onChange={(e) => setRewardForm({ ...rewardForm, title: e.target.value })}
+                  placeholder="Ej. Café Americano Gratis o 20% de Descuento"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
               </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-400">Costo:</span>
-                <span className="font-bold text-emerald-400">
-                  {rewardForm.points_cost} {unitPlural}
-                </span>
+
+              <div>
+                <label className="text-xs text-slate-400 block mb-1">Descripción o condiciones (opcional)</label>
+                <textarea
+                  rows={2}
+                  value={rewardForm.description}
+                  onChange={(e) => setRewardForm({ ...rewardForm, description: e.target.value })}
+                  placeholder="Ej. Válido de lunes a viernes en local"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
               </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-400">Estado:</span>
-                <span className={rewardForm.is_active ? 'text-emerald-300' : 'text-slate-400'}>
-                  {rewardForm.is_active ? 'Activo y visible' : 'Pausado'}
-                </span>
+
+              <div>
+                <label className="text-xs text-slate-400 block mb-1">
+                  {isStamps ? 'Sellos requeridos para canjear' : 'Puntos requeridos para canjear'}
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  value={rewardForm.points_cost}
+                  onChange={(e) => setRewardForm({ ...rewardForm, points_cost: Number(e.target.value) })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
               </div>
-            </div>
-            <div className="flex gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => setConfirmSaveRewardOpen(false)}
-                className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
-              >
-                Volver a revisar
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmSaveReward}
-                className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
-              >
-                {editingReward ? 'Sí, actualizar' : 'Sí, crear'}
-              </button>
-            </div>
+
+              <label className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 cursor-pointer">
+                <span className="text-xs text-slate-300">Visible y disponible para canje</span>
+                <input
+                  type="checkbox"
+                  checked={rewardForm.is_active}
+                  onChange={(e) => setRewardForm({ ...rewardForm, is_active: e.target.checked })}
+                  className="accent-emerald-500 w-4 h-4"
+                />
+              </label>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRewardModalOpen(false)}
+                  className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
+                >
+                  {editingReward ? 'Guardar Cambios' : 'Crear Beneficio'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
