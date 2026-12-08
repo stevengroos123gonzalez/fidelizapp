@@ -551,6 +551,49 @@ def toggle_reward(
     db.commit()
     return reward
 
+@app.put("/api/merchant/rewards/{reward_id}")
+def update_reward(
+    reward_id: str,
+    payload: RewardCreate,
+    request: Request,
+    user: AppUser = Depends(require_roles("merchant_owner")),
+    db: Session = Depends(get_db),
+):
+    reward = db.query(Reward).filter(Reward.id == reward_id, Reward.business_id == user.business_id).first()
+    if not reward:
+        raise HTTPException(status_code=404, detail="Beneficio no encontrado")
+
+    reward.title = payload.title.strip()
+    reward.description = payload.description.strip() if payload.description else None
+    reward.points_cost = payload.points_cost
+    reward.is_active = payload.is_active
+
+    log_audit(db, request, "REWARD_UPDATED", actor=user, target_type="reward", target_id=reward.id, metadata={"title": reward.title})
+    db.commit()
+    db.refresh(reward)
+    return reward
+
+
+@app.delete("/api/merchant/rewards/{reward_id}")
+def delete_reward(
+    reward_id: str,
+    request: Request,
+    user: AppUser = Depends(require_roles("merchant_owner")),
+    db: Session = Depends(get_db),
+):
+    reward = db.query(Reward).filter(Reward.id == reward_id, Reward.business_id == user.business_id).first()
+    if not reward:
+        raise HTTPException(status_code=404, detail="Beneficio no encontrado")
+
+    # Desvincular del historial de transacciones para conservar el registro contable (tx.note ya guarda el nombre)
+    db.query(PointTransaction).filter(PointTransaction.reward_id == reward.id).update({"reward_id": None})
+
+    title_deleted = reward.title
+    db.delete(reward)
+    log_audit(db, request, "REWARD_DELETED", actor=user, target_type="reward", metadata={"title": title_deleted})
+    db.commit()
+    return {"status": "deleted", "id": reward_id}
+
 @app.get("/api/merchant/cashiers")
 def list_cashiers(user: AppUser = Depends(require_roles("merchant_owner")), db: Session = Depends(get_db)):
     cashiers = db.query(AppUser).filter(AppUser.business_id == user.business_id, AppUser.role == "cashier").all()
