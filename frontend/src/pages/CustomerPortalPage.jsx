@@ -17,6 +17,9 @@ import {
   MoreVertical,
   CheckCircle2,
   Compass,
+  Award,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 
@@ -123,6 +126,8 @@ export default function CustomerPortalPage() {
   const [cardData, setCardData] = useState(null);
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [stampPage, setStampPage] = useState(1);
+  const STAMPS_PER_PAGE = 10;
 
   // Filtro amigable de beneficios
   const [rewardFilter, setRewardFilter] = useState('all'); // 'all' | 'available'
@@ -176,7 +181,10 @@ export default function CustomerPortalPage() {
   };
 
   useEffect(() => {
-    if (qrToken) loadCard(qrToken);
+    if (qrToken) {
+      loadCard(qrToken);
+      setStampPage(1);
+    }
   }, [qrToken]);
 
   const handleSaveToPhone = async () => {
@@ -343,81 +351,131 @@ export default function CustomerPortalPage() {
               </button>
             </div>
 
-            {isStamps ? (
-              <div className="px-6 py-3 relative z-10 space-y-3.5">
-                <div className="flex items-end justify-between gap-2">
-                  <div>
-                    <div className="text-[11px] uppercase tracking-wider opacity-70">Tus sellos</div>
-                    <div className="flex items-baseline gap-1.5 mt-0.5">
-                      <span className="text-4xl font-black tracking-tight leading-none" style={{ color: b.card_accent_color }}>
-                        {card.points_balance}
-                      </span>
-                      <span className="text-xs font-medium opacity-75">/ {stampsGoal} meta</span>
+            {isStamps ? (() => {
+              const totalStampPages = Math.max(1, Math.ceil(stampsGoal / STAMPS_PER_PAGE));
+              const activeAutoPage = Math.max(
+                1,
+                Math.min(totalStampPages, Math.ceil(Math.max(1, card.points_balance) / STAMPS_PER_PAGE))
+              );
+              const currentStampPage = Math.min(stampPage || activeAutoPage, totalStampPages);
+
+              const startStamp = (currentStampPage - 1) * STAMPS_PER_PAGE;
+              const pageCount = Math.min(STAMPS_PER_PAGE, stampsGoal - startStamp);
+              const filledInPage = Math.max(0, Math.min(pageCount, card.points_balance - startStamp));
+              const remainingToGoal = Math.max(0, stampsGoal - card.points_balance);
+              const stampProgressPct = Math.min(100, Math.round((card.points_balance / stampsGoal) * 100));
+
+              return (
+                <div className="px-6 py-3 relative z-10 space-y-3.5">
+                  <div className="flex items-end justify-between gap-2">
+                    <div>
+                      <div className="text-[11px] uppercase tracking-wider opacity-70">Tus sellos</div>
+                      <div className="flex items-baseline gap-1.5 mt-0.5">
+                        <span
+                          className="text-4xl font-black tracking-tight leading-none"
+                          style={{ color: b.card_accent_color }}
+                        >
+                          {card.points_balance}
+                        </span>
+                        <span className="text-xs font-medium opacity-75">/ {stampsGoal} meta</span>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[10px] uppercase tracking-wider opacity-60">Titular</div>
+                      <div className="text-sm font-semibold truncate max-w-[140px]">{customer.full_name}</div>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <div className="text-[10px] uppercase tracking-wider opacity-60">Titular</div>
-                    <div className="text-sm font-semibold truncate max-w-[140px]">{customer.full_name}</div>
-                  </div>
-                </div>
 
-                {/* Barra de avance compacta */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] opacity-85">
-                    <span>
-                      {isCycleComplete
-                        ? '¡Meta de sellos completada!'
-                        : `Te faltan ${remainingToGoal} sello${remainingToGoal === 1 ? '' : 's'}`}
-                    </span>
-                    <span className="font-bold">{stampProgressPct}%</span>
+                  {/* Barra de avance general */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] opacity-85">
+                      <span>
+                        {remainingToGoal === 0
+                          ? '¡Meta de sellos completada!'
+                          : `Te faltan ${remainingToGoal} sello${remainingToGoal === 1 ? '' : 's'}`}
+                      </span>
+                      <span className="font-bold">{stampProgressPct}%</span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-black/35 overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{ width: `${stampProgressPct}%`, backgroundColor: b.card_accent_color }}
+                      />
+                    </div>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-black/35 overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all duration-500"
-                      style={{ width: `${stampProgressPct}%`, backgroundColor: b.card_accent_color }}
-                    />
-                  </div>
-                </div>
 
-                {/* Vista compacta de hasta 10 casillas para no estirar la tarjeta */}
-                <div className="bg-black/25 border border-white/10 rounded-2xl p-3 space-y-2">
-                  <div className="flex items-center justify-between text-[10px] uppercase tracking-wider opacity-70">
-                    <span>
-                      {stampsGoal > visibleSlots
-                        ? `Ciclo actual (${currentCycleStamps}/${stampsGoal})`
-                        : 'Progreso de sellos'}
-                    </span>
-                    {stampsGoal > visibleSlots && <span>Meta: {stampsGoal}</span>}
-                  </div>
-                  <div className="grid grid-cols-5 gap-1.5">
-                    {Array.from({ length: visibleSlots }).map((_, idx) => {
-                      const slotNumber =
-                        stampsGoal > visibleSlots
-                          ? Math.max(1, currentCycleStamps - visibleSlots + idx + 1)
-                          : idx + 1;
-                      const isFilled =
-                        stampsGoal > visibleSlots
-                          ? idx < Math.min(currentCycleStamps, visibleSlots)
-                          : idx < currentCycleStamps;
+                  {/* Cuponera paginada de 10 en 10 con símbolo */}
+                  <div className="bg-black/25 border border-white/10 rounded-2xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between text-[10px] uppercase tracking-wider opacity-75">
+                      <span>
+                        Sellos {startStamp + 1}–{startStamp + pageCount}
+                      </span>
+                      <span>
+                        Pág. {currentStampPage}/{totalStampPages}
+                      </span>
+                    </div>
 
-                      return (
-                        <div
-                          key={idx}
-                          className="h-8 rounded-xl flex items-center justify-center text-xs font-extrabold border transition-all"
-                          style={{
-                            backgroundColor: isFilled ? b.card_accent_color : 'rgba(255,255,255,0.06)',
-                            borderColor: isFilled ? b.card_accent_color : 'rgba(255,255,255,0.16)',
-                            color: isFilled ? '#05070e' : 'inherit',
-                          }}
+                    <div className="grid grid-cols-5 gap-2">
+                      {Array.from({ length: pageCount }).map((_, idx) => {
+                        const isFilled = idx < filledInPage;
+                        return (
+                          <div
+                            key={startStamp + idx}
+                            className="h-9 rounded-xl flex items-center justify-center text-xs font-extrabold border transition-all"
+                            style={{
+                              backgroundColor: isFilled ? b.card_accent_color : 'rgba(255,255,255,0.05)',
+                              borderColor: isFilled ? b.card_accent_color : 'rgba(255,255,255,0.14)',
+                              color: isFilled ? '#05070e' : 'inherit',
+                            }}
+                          >
+                            {isFilled ? '✓' : <Award className="w-3.5 h-3.5 opacity-45" />}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {totalStampPages > 1 && (
+                      <div className="flex items-center justify-between pt-1">
+                        <button
+                          type="button"
+                          disabled={currentStampPage <= 1}
+                          onClick={() => setStampPage(currentStampPage - 1)}
+                          className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-[11px] font-medium flex items-center gap-1 cursor-pointer transition"
                         >
-                          {isFilled ? '✓' : slotNumber}
+                          <ChevronLeft className="w-3.5 h-3.5" /> Anterior
+                        </button>
+
+                        <div className="flex items-center gap-1">
+                          {Array.from({ length: totalStampPages }).map((_, pIdx) => (
+                            <button
+                              key={pIdx}
+                              type="button"
+                              onClick={() => setStampPage(pIdx + 1)}
+                              className={`w-6 h-6 rounded-lg text-[11px] font-bold cursor-pointer transition ${
+                                currentStampPage === pIdx + 1
+                                  ? 'bg-white/25 text-white'
+                                  : 'bg-white/5 text-white/50 hover:text-white'
+                              }`}
+                            >
+                              {pIdx + 1}
+                            </button>
+                          ))}
                         </div>
-                      );
-                    })}
+
+                        <button
+                          type="button"
+                          disabled={currentStampPage >= totalStampPages}
+                          onClick={() => setStampPage(currentStampPage + 1)}
+                          className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 text-[11px] font-medium flex items-center gap-1 cursor-pointer transition"
+                        >
+                          Siguiente <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
-              </div>
-            ) : (
+              );
+            })() : (
               <>
                 <div className="px-6 py-3 flex items-end justify-between relative z-10">
                   <div>
