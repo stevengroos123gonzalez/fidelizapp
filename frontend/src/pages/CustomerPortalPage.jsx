@@ -2,9 +2,109 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
-  Gift, Wallet, RefreshCw, Smartphone, Copy, Check, Share, PlusSquare, X, Sparkles, Search, Lock,
+  Gift,
+  Wallet,
+  RefreshCw,
+  Smartphone,
+  Copy,
+  Check,
+  Share,
+  PlusSquare,
+  X,
+  Sparkles,
+  Search,
+  Lock,
+  MoreVertical,
+  CheckCircle2,
+  Compass,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+
+function detectDeviceGuide(userAgent) {
+  const ua = (userAgent || '').toLowerCase();
+  const isIos = /iphone|ipad|ipod/.test(ua);
+  const isAndroid = /android/.test(ua);
+  const isSafari = isIos && /safari/.test(ua) && !/crios|fxios|edgios|opios/.test(ua);
+  const isChromeAndroid = isAndroid && /chrome|crios/.test(ua) && !/edga|opr/.test(ua);
+  const isSamsungBrowser = isAndroid && /samsungbrowser/.test(ua);
+
+  if (isIos) {
+    return {
+      platform: 'ios',
+      title: 'Guardar en tu iPhone o iPad',
+      subtitle: isSafari
+        ? 'Agrega un acceso directo desde Safari para abrir tu tarjeta al instante:'
+        : 'Para agregar a inicio en iPhone, abre este enlace en Safari o usa el menú de compartir:',
+      steps: isSafari
+        ? [
+            {
+              text: 'Toca el botón Compartir en la barra inferior de Safari.',
+              badge: 'Compartir',
+              icon: Share,
+            },
+            {
+              text: 'Desliza y selecciona "Agregar a inicio".',
+              badge: 'Agregar a inicio',
+              icon: PlusSquare,
+            },
+          ]
+        : [
+            {
+              text: 'Abre esta página en Safari o toca el botón Compartir de tu navegador.',
+              badge: 'Safari / Compartir',
+              icon: Compass,
+            },
+            {
+              text: 'Selecciona "Agregar a inicio" para fijar el acceso en tu pantalla.',
+              badge: 'Agregar a inicio',
+              icon: PlusSquare,
+            },
+          ],
+    };
+  }
+
+  if (isAndroid) {
+    return {
+      platform: 'android',
+      title: 'Guardar en tu celular Android',
+      subtitle: isSamsungBrowser
+        ? 'Instala o ancla tu tarjeta desde Samsung Internet:'
+        : isChromeAndroid
+          ? 'Crea un acceso directo desde Chrome para tener tu tarjeta siempre a mano:'
+          : 'Agrega tu tarjeta a la pantalla principal desde tu navegador Android:',
+      steps: [
+        {
+          text: 'Toca el menú de tres puntos (⋮) en la esquina superior o inferior del navegador.',
+          badge: 'Menú (⋮)',
+          icon: MoreVertical,
+        },
+        {
+          text: 'Toca "Agregar a la pantalla principal" o "Instalar aplicación".',
+          badge: 'Pantalla principal',
+          icon: PlusSquare,
+        },
+      ],
+    };
+  }
+
+  return {
+    platform: 'other',
+    title: 'Guardar acceso rápido',
+    subtitle: 'Guarda el enlace de tu tarjeta o añádela a marcadores para abrirla cuando quieras:',
+    steps: [
+      {
+        text: 'Copia el enlace directo de tu tarjeta o usa el menú de tu navegador.',
+        badge: 'Enlace directo',
+        icon: Copy,
+      },
+      {
+        text: 'Ábrelo en tu celular cada vez que vayas a caja para sumar o canjear.',
+        badge: 'Listo en caja',
+        icon: Smartphone,
+      },
+    ],
+  };
+}
 
 export default function CustomerPortalPage() {
   const { slug, qrToken } = useParams();
@@ -24,13 +124,17 @@ export default function CustomerPortalPage() {
   const [error, setError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
+  // Filtro amigable de beneficios
+  const [rewardFilter, setRewardFilter] = useState('all'); // 'all' | 'available'
+  const [rewardSearch, setRewardSearch] = useState('');
+
   // PWA / Guardar en teléfono
   const [deferredPrompt, setDeferredPrompt] = useState(null);
-  const [showIosGuide, setShowIosGuide] = useState(false);
+  const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
 
-  const isIos = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+  const deviceGuide = detectDeviceGuide(window.navigator.userAgent);
 
   useEffect(() => {
     const standalone =
@@ -48,7 +152,6 @@ export default function CustomerPortalPage() {
 
   useEffect(() => {
     if (slug) {
-      // Si este dispositivo ya vinculó una tarjeta de este comercio, abrir directo
       const savedToken = localStorage.getItem(`wallet_slug_${slug}`);
       if (savedToken) {
         navigate(`/wallet/${savedToken}`, { replace: true });
@@ -83,11 +186,7 @@ export default function CustomerPortalPage() {
       setDeferredPrompt(null);
       return;
     }
-    if (isIos) {
-      setShowIosGuide(true);
-      return;
-    }
-    handleCopyLink();
+    setShowInstallGuide(true);
   };
 
   const handleCopyLink = () => {
@@ -151,10 +250,30 @@ export default function CustomerPortalPage() {
     const unitLabel = isStamps ? 'sellos' : 'pts';
     const stampsGoal = b.stamps_goal || 10;
 
+    // Cálculo compacto para cuponeras con topes altos (ej. 30 sellos)
+    const remainderStamps = card.points_balance % stampsGoal;
+    const isCycleComplete = card.points_balance > 0 && remainderStamps === 0;
+    const currentCycleStamps = isCycleComplete ? stampsGoal : remainderStamps;
+    const remainingToGoal = Math.max(0, stampsGoal - currentCycleStamps);
+    const stampProgressPct = Math.min(100, Math.round((currentCycleStamps / stampsGoal) * 100));
+    const visibleSlots = Math.min(stampsGoal, 10);
+
     const nextReward = rewards.find((r) => r.points_cost > card.points_balance) || rewards[rewards.length - 1];
     const progressPct = nextReward
       ? Math.min(100, Math.round((card.points_balance / nextReward.points_cost) * 100))
       : 100;
+
+    const availableRewardsCount = rewards.filter((r) => card.points_balance >= r.points_cost).length;
+    const filteredRewards = rewards.filter((r) => {
+      if (rewardFilter === 'available' && card.points_balance < r.points_cost) return false;
+      if (rewardSearch.trim()) {
+        const q = rewardSearch.toLowerCase().trim();
+        const matchTitle = r.title.toLowerCase().includes(q);
+        const matchDesc = (r.description || '').toLowerCase().includes(q);
+        if (!matchTitle && !matchDesc) return false;
+      }
+      return true;
+    });
 
     return (
       <div className="min-h-screen bg-[#05070e] text-slate-100 px-4 py-6 flex flex-col items-center">
@@ -225,13 +344,15 @@ export default function CustomerPortalPage() {
             </div>
 
             {isStamps ? (
-              <div className="px-6 py-3 relative z-10 space-y-3">
-                <div className="flex items-center justify-between">
+              <div className="px-6 py-3 relative z-10 space-y-3.5">
+                <div className="flex items-end justify-between gap-2">
                   <div>
                     <div className="text-[11px] uppercase tracking-wider opacity-70">Tus sellos</div>
-                    <div className="text-2xl font-extrabold" style={{ color: b.card_accent_color }}>
-                      {card.points_balance}{' '}
-                      <span className="text-xs font-normal opacity-80">de {stampsGoal} sellos</span>
+                    <div className="flex items-baseline gap-1.5 mt-0.5">
+                      <span className="text-4xl font-black tracking-tight leading-none" style={{ color: b.card_accent_color }}>
+                        {card.points_balance}
+                      </span>
+                      <span className="text-xs font-medium opacity-75">/ {stampsGoal} meta</span>
                     </div>
                   </div>
                   <div className="text-right">
@@ -240,26 +361,60 @@ export default function CustomerPortalPage() {
                   </div>
                 </div>
 
-                {/* Cuponera visual de sellos */}
-                <div className="grid grid-cols-5 gap-2 pt-1 pb-2">
-                  {Array.from({ length: stampsGoal }).map((_, idx) => {
-                    const currentCycleStamps = card.points_balance % stampsGoal;
-                    const isCompletedFull = card.points_balance > 0 && currentCycleStamps === 0;
-                    const filled = isCompletedFull || idx < currentCycleStamps;
-                    return (
-                      <div
-                        key={idx}
-                        className="aspect-square rounded-full flex items-center justify-center text-xs font-extrabold border transition-all"
-                        style={{
-                          backgroundColor: filled ? b.card_accent_color : 'rgba(255,255,255,0.08)',
-                          borderColor: filled ? b.card_accent_color : 'rgba(255,255,255,0.22)',
-                          color: filled ? '#05070e' : 'inherit',
-                        }}
-                      >
-                        {filled ? '✓' : idx + 1}
-                      </div>
-                    );
-                  })}
+                {/* Barra de avance compacta */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] opacity-85">
+                    <span>
+                      {isCycleComplete
+                        ? '¡Meta de sellos completada!'
+                        : `Te faltan ${remainingToGoal} sello${remainingToGoal === 1 ? '' : 's'}`}
+                    </span>
+                    <span className="font-bold">{stampProgressPct}%</span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-black/35 overflow-hidden">
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{ width: `${stampProgressPct}%`, backgroundColor: b.card_accent_color }}
+                    />
+                  </div>
+                </div>
+
+                {/* Vista compacta de hasta 10 casillas para no estirar la tarjeta */}
+                <div className="bg-black/25 border border-white/10 rounded-2xl p-3 space-y-2">
+                  <div className="flex items-center justify-between text-[10px] uppercase tracking-wider opacity-70">
+                    <span>
+                      {stampsGoal > visibleSlots
+                        ? `Ciclo actual (${currentCycleStamps}/${stampsGoal})`
+                        : 'Progreso de sellos'}
+                    </span>
+                    {stampsGoal > visibleSlots && <span>Meta: {stampsGoal}</span>}
+                  </div>
+                  <div className="grid grid-cols-5 gap-1.5">
+                    {Array.from({ length: visibleSlots }).map((_, idx) => {
+                      const slotNumber =
+                        stampsGoal > visibleSlots
+                          ? Math.max(1, currentCycleStamps - visibleSlots + idx + 1)
+                          : idx + 1;
+                      const isFilled =
+                        stampsGoal > visibleSlots
+                          ? idx < Math.min(currentCycleStamps, visibleSlots)
+                          : idx < currentCycleStamps;
+
+                      return (
+                        <div
+                          key={idx}
+                          className="h-8 rounded-xl flex items-center justify-center text-xs font-extrabold border transition-all"
+                          style={{
+                            backgroundColor: isFilled ? b.card_accent_color : 'rgba(255,255,255,0.06)',
+                            borderColor: isFilled ? b.card_accent_color : 'rgba(255,255,255,0.16)',
+                            color: isFilled ? '#05070e' : 'inherit',
+                          }}
+                        >
+                          {isFilled ? '✓' : slotNumber}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             ) : (
@@ -315,6 +470,7 @@ export default function CustomerPortalPage() {
           <div className="grid grid-cols-5 gap-2">
             {!isStandalone && (
               <button
+                type="button"
                 onClick={handleSaveToPhone}
                 className="col-span-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-3 px-4 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/15 cursor-pointer transition"
               >
@@ -323,6 +479,7 @@ export default function CustomerPortalPage() {
               </button>
             )}
             <button
+              type="button"
               onClick={handleCopyLink}
               className={`${isStandalone ? 'col-span-5' : 'col-span-2'} bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 font-medium py-3 px-3 rounded-2xl text-xs flex items-center justify-center gap-1.5 cursor-pointer transition`}
             >
@@ -331,68 +488,192 @@ export default function CustomerPortalPage() {
             </button>
           </div>
 
-          <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-5 space-y-3">
-            <h2 className="text-sm font-semibold flex items-center gap-2">
-              <Gift className="w-4 h-4 text-emerald-400" /> Premios del Comercio
-            </h2>
-            {rewards.length === 0 && <p className="text-xs text-slate-400">Este comercio aún no cargó beneficios.</p>}
-            {rewards.map((r) => {
-              const unlocked = card.points_balance >= r.points_cost;
-              return (
-                <div
-                  key={r.id}
-                  className={`p-3.5 rounded-xl border flex items-center justify-between transition ${
-                    unlocked ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-slate-800/80 bg-slate-950/60 opacity-75'
-                  }`}
-                >
-                  <div>
-                    <div className="text-sm font-semibold flex items-center gap-1.5">
-                      {r.title}
-                      {unlocked && <Sparkles className="w-3.5 h-3.5 text-emerald-400" />}
-                    </div>
-                    {r.description && <div className="text-xs text-slate-400 mt-0.5">{r.description}</div>}
-                  </div>
-                  <span
-                    className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
-                      unlocked ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+          {/* SECCIÓN DE BENEFICIOS MEJORADA */}
+          <div className="bg-slate-900/90 border border-slate-800/90 rounded-2xl p-4 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold flex items-center gap-2">
+                  <Gift className="w-4 h-4 text-emerald-400" /> Premios del Comercio
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  {availableRewardsCount > 0
+                    ? `Tienes ${availableRewardsCount} premio${availableRewardsCount === 1 ? '' : 's'} listo${availableRewardsCount === 1 ? '' : 's'} para canjear en caja`
+                    : 'Sigue sumando para desbloquear tu próximo beneficio'}
+                </p>
+              </div>
+              <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-slate-300 shrink-0">
+                {availableRewardsCount}/{rewards.length}
+              </span>
+            </div>
+
+            {rewards.length > 0 && (
+              <div className="flex items-center gap-2">
+                <div className="flex bg-slate-950 border border-slate-800 rounded-xl p-1 text-[11px] shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setRewardFilter('all')}
+                    className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer transition ${
+                      rewardFilter === 'all' ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    {r.points_cost} {unitLabel}
-                  </span>
+                    Todos
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRewardFilter('available')}
+                    className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer transition ${
+                      rewardFilter === 'available'
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    Listos ({availableRewardsCount})
+                  </button>
                 </div>
-              );
-            })}
+
+                {rewards.length > 3 && (
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2" />
+                    <input
+                      type="text"
+                      value={rewardSearch}
+                      onChange={(e) => setRewardSearch(e.target.value)}
+                      placeholder="Buscar premio..."
+                      className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {rewards.length === 0 && (
+              <p className="text-xs text-slate-400 py-2">Este comercio aún no cargó beneficios.</p>
+            )}
+
+            {rewards.length > 0 && filteredRewards.length === 0 && (
+              <p className="text-xs text-slate-400 text-center py-4">
+                No hay premios que coincidan con tu filtro.
+              </p>
+            )}
+
+            <div className="space-y-2.5">
+              {filteredRewards.map((r) => {
+                const unlocked = card.points_balance >= r.points_cost;
+                const missing = Math.max(0, r.points_cost - card.points_balance);
+                const itemPct = Math.min(100, Math.round((card.points_balance / Math.max(1, r.points_cost)) * 100));
+
+                return (
+                  <div
+                    key={r.id}
+                    className={`p-3.5 rounded-2xl border space-y-2 transition ${
+                      unlocked
+                        ? 'border-emerald-500/45 bg-emerald-500/10'
+                        : 'border-slate-800/90 bg-slate-950/75'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-slate-100 flex items-center gap-1.5">
+                          <span className="truncate">{r.title}</span>
+                          {unlocked && <Sparkles className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                        </div>
+                        {r.description && (
+                          <div className="text-xs text-slate-400 mt-0.5 line-clamp-2">{r.description}</div>
+                        )}
+                      </div>
+
+                      <span
+                        className={`text-xs font-extrabold px-2.5 py-1 rounded-full shrink-0 ${
+                          unlocked
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {r.points_cost} {unitLabel}
+                      </span>
+                    </div>
+
+                    <div className="pt-1 flex items-center justify-between gap-3">
+                      <div className="flex-1 h-1.5 rounded-full bg-black/40 overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{
+                            width: `${itemPct}%`,
+                            backgroundColor: unlocked ? '#10b981' : b.card_accent_color,
+                          }}
+                        />
+                      </div>
+                      <span
+                        className={`text-[11px] font-semibold shrink-0 flex items-center gap-1 ${
+                          unlocked ? 'text-emerald-300' : 'text-slate-400'
+                        }`}
+                      >
+                        {unlocked ? (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" /> Disponible para canje
+                          </>
+                        ) : (
+                          `Faltan ${missing} ${unitLabel}`
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {showIosGuide && (
+        {/* GUÍA ADAPTATIVA POR SISTEMA OPERATIVO */}
+        {showInstallGuide && (
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
-            <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
+            <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-2xl">
               <div className="flex items-center justify-between">
-                <h3 className="font-bold text-base">Guardar en tu iPhone</h3>
-                <button onClick={() => setShowIosGuide(false)} className="text-slate-400 hover:text-white cursor-pointer">
+                <h3 className="font-bold text-base">{deviceGuide.title}</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowInstallGuide(false)}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
                   <X className="w-5 h-5" />
                 </button>
               </div>
-              <p className="text-xs text-slate-300">
-                Crea un acceso directo en tu pantalla de inicio para abrir tu tarjeta al instante:
-              </p>
+              <p className="text-xs text-slate-300 leading-relaxed">{deviceGuide.subtitle}</p>
               <ol className="space-y-3 text-xs text-slate-200 bg-slate-950 border border-slate-800 rounded-2xl p-4">
-                <li className="flex items-center gap-3">
-                  <span className="w-6 h-6 rounded-full bg-emerald-500/15 text-emerald-400 font-bold flex items-center justify-center shrink-0">1</span>
-                  <span>Toca el botón <strong className="inline-flex items-center gap-1 text-sky-400"><Share className="w-3.5 h-3.5" /> Compartir</strong> abajo en Safari.</span>
-                </li>
-                <li className="flex items-center gap-3">
-                  <span className="w-6 h-6 rounded-full bg-emerald-500/15 text-emerald-400 font-bold flex items-center justify-center shrink-0">2</span>
-                  <span>Selecciona <strong className="inline-flex items-center gap-1 text-white"><PlusSquare className="w-3.5 h-3.5" /> Agregar a inicio</strong>.</span>
-                </li>
+                {deviceGuide.steps.map((st, idx) => {
+                  const StepIcon = st.icon;
+                  return (
+                    <li key={idx} className="flex items-start gap-3">
+                      <span className="w-6 h-6 rounded-full bg-emerald-500/15 text-emerald-400 font-bold flex items-center justify-center shrink-0 mt-0.5">
+                        {idx + 1}
+                      </span>
+                      <div className="space-y-1">
+                        <div className="leading-snug">{st.text}</div>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-md">
+                          <StepIcon className="w-3 h-3" /> {st.badge}
+                        </span>
+                      </div>
+                    </li>
+                  );
+                })}
               </ol>
-              <button
-                onClick={() => setShowIosGuide(false)}
-                className="w-full bg-emerald-500 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
-              >
-                Listo
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? 'Enlace copiado' : 'Copiar enlace'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowInstallGuide(false)}
+                  className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
+                >
+                  Listo
+                </button>
+              </div>
             </div>
           </div>
         )}
