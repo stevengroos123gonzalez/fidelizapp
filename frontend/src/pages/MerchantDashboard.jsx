@@ -5,7 +5,7 @@ import {
   LayoutDashboard, Palette, Gift, Users, QrCode, ScanLine, LogOut, Upload,
   AlertTriangle, CheckCircle2, Copy, ExternalLink, Sparkles, Power,
   Search, ChevronDown, X, Download, ChevronLeft, ChevronRight, ArrowUpRight,
-  ArrowDownLeft, Phone, UserCheck, Plus, Pencil, Trash2, Award,
+  ArrowDownLeft, Phone, UserCheck, Plus, Pencil, Trash2, Award, Loader2,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -285,8 +285,9 @@ export default function MerchantDashboard() {
   const [newCashier, setNewCashier] = useState({ full_name: '', username: '', password: '' });
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
+  const toastTimerRef = useRef(null);
 
-  // Estados de Beneficios (CRUD + Select2 + Paginado)
+  // Estados de Beneficios (CRUD + Select2 + Paginado + Estados de carga)
   const [rewardSelectFilter, setRewardSelectFilter] = useState('');
   const [rewardStatusFilter, setRewardStatusFilter] = useState('all'); // 'all' | 'active' | 'inactive'
   const [rewardPage, setRewardPage] = useState(1);
@@ -297,6 +298,10 @@ export default function MerchantDashboard() {
   const [editingReward, setEditingReward] = useState(null);
   const [rewardForm, setRewardForm] = useState({ title: '', description: '', points_cost: 10, is_active: true });
   const [deleteRewardTarget, setDeleteRewardTarget] = useState(null);
+
+  const [savingReward, setSavingReward] = useState(false);
+  const [deletingReward, setDeletingReward] = useState(false);
+  const [togglingRewardId, setTogglingRewardId] = useState(null);
 
   // Estado de Movimientos (Paginado + Filtro Select2)
   const [allCustomers, setAllCustomers] = useState([]);
@@ -316,8 +321,15 @@ export default function MerchantDashboard() {
 
   const notify = (text) => {
     setToast(text);
-    setTimeout(() => setToast(''), 3500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(''), 4000);
   };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (business) {
@@ -489,11 +501,14 @@ export default function MerchantDashboard() {
 
   const handleRequestConfirmReward = (e) => {
     e.preventDefault();
+    if (savingReward) return;
     setError('');
     setConfirmSaveRewardOpen(true);
   };
 
   const handleConfirmSaveReward = async () => {
+    if (savingReward) return;
+    setSavingReward(true);
     setError('');
     try {
       if (editingReward) {
@@ -501,8 +516,8 @@ export default function MerchantDashboard() {
           method: 'PUT',
           body: JSON.stringify(rewardForm),
         });
-        setRewards(
-          rewards
+        setRewards((prev) =>
+          prev
             .map((r) => (r.id === updated.id ? updated : r))
             .sort((a, b) => a.points_cost - b.points_cost)
         );
@@ -512,7 +527,7 @@ export default function MerchantDashboard() {
           method: 'POST',
           body: JSON.stringify(rewardForm),
         });
-        setRewards([...rewards, created].sort((a, b) => a.points_cost - b.points_cost));
+        setRewards((prev) => [...prev, created].sort((a, b) => a.points_cost - b.points_cost));
         notify('Beneficio creado correctamente');
       }
       setConfirmSaveRewardOpen(false);
@@ -521,30 +536,39 @@ export default function MerchantDashboard() {
     } catch (err) {
       setConfirmSaveRewardOpen(false);
       setError(err.message);
+    } finally {
+      setSavingReward(false);
     }
   };
 
   const handleToggleReward = async (id) => {
+    if (togglingRewardId === id) return;
+    setTogglingRewardId(id);
     try {
       const updated = await apiRequest(`/api/merchant/rewards/${id}/toggle`, { method: 'PATCH' });
-      setRewards(rewards.map((r) => (r.id === id ? updated : r)));
+      setRewards((prev) => prev.map((r) => (r.id === id ? updated : r)));
       notify(updated.is_active ? 'Beneficio activado' : 'Beneficio pausado');
     } catch (err) {
       setError(err.message);
+    } finally {
+      setTogglingRewardId(null);
     }
   };
 
   const handleConfirmDeleteReward = async () => {
-    if (!deleteRewardTarget) return;
+    if (!deleteRewardTarget || deletingReward) return;
+    setDeletingReward(true);
     setError('');
     try {
       await apiRequest(`/api/merchant/rewards/${deleteRewardTarget.id}`, { method: 'DELETE' });
-      setRewards(rewards.filter((r) => r.id !== deleteRewardTarget.id));
+      setRewards((prev) => prev.filter((r) => r.id !== deleteRewardTarget.id));
       if (rewardSelectFilter === deleteRewardTarget.id) setRewardSelectFilter('');
       setDeleteRewardTarget(null);
-      notify('Beneficio eliminado');
+      notify('Beneficio eliminado correctamente');
     } catch (err) {
       setError(err.message);
+    } finally {
+      setDeletingReward(false);
     }
   };
 
@@ -592,6 +616,30 @@ export default function MerchantDashboard() {
 
   return (
     <div className="min-h-screen bg-[#060911] text-slate-100 flex flex-col md:flex-row">
+      {/* Notificación de éxito destacada */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-6 left-1/2 -translate-x-1/2 z-[100] w-[calc(100%-2rem)] max-w-md bg-slate-900/95 backdrop-blur-md border-2 border-emerald-500 text-white px-4 py-3.5 rounded-2xl shadow-[0_20px_50px_rgba(16,185,129,0.28)] flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <span className="text-sm font-semibold text-slate-100 truncate">{toast}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToast('')}
+            aria-label="Cerrar notificación"
+            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Sidebar fijo en escritorio */}
       <aside className="w-full md:w-64 bg-slate-900/70 border-b md:border-b-0 md:border-r border-slate-800/80 p-4 flex flex-col justify-between shrink-0">
         <div>
@@ -641,11 +689,6 @@ export default function MerchantDashboard() {
 
       {/* Área principal */}
       <main className="flex-1 p-6 md:p-8 max-w-6xl">
-        {toast && (
-          <div className="fixed bottom-5 right-5 z-50 bg-slate-900 border border-emerald-500/40 text-emerald-300 px-4 py-3 rounded-xl shadow-xl flex items-center gap-2 text-sm">
-            <CheckCircle2 className="w-4 h-4" /> {toast}
-          </div>
-        )}
         {error && (
           <div className="mb-5 p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
             {error}
@@ -1234,79 +1277,91 @@ export default function MerchantDashboard() {
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {paginatedRewards.map((r) => (
-                      <div
-                        key={r.id}
-                        className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 transition ${
-                          r.is_active
-                            ? 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
-                            : 'bg-slate-950/40 border-slate-800/60 opacity-70'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="flex items-start gap-3 min-w-0">
-                            <div
-                              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                                r.is_active
-                                  ? 'bg-emerald-500/10 text-emerald-400'
-                                  : 'bg-slate-800 text-slate-500'
-                              }`}
-                            >
-                              <Award className="w-5 h-5" />
+                    {paginatedRewards.map((r) => {
+                      const isToggling = togglingRewardId === r.id;
+                      return (
+                        <div
+                          key={r.id}
+                          className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 transition ${
+                            r.is_active
+                              ? 'bg-slate-950/80 border-slate-800 hover:border-slate-700'
+                              : 'bg-slate-950/40 border-slate-800/60 opacity-70'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-3 min-w-0">
+                              <div
+                                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                                  r.is_active
+                                    ? 'bg-emerald-500/10 text-emerald-400'
+                                    : 'bg-slate-800 text-slate-500'
+                                }`}
+                              >
+                                <Award className="w-5 h-5" />
+                              </div>
+                              <div className="min-w-0">
+                                <h3 className="font-semibold text-sm text-slate-100 truncate">{r.title}</h3>
+                                <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">
+                                  {r.description || 'Sin descripción adicional'}
+                                </p>
+                              </div>
                             </div>
-                            <div className="min-w-0">
-                              <h3 className="font-semibold text-sm text-slate-100 truncate">{r.title}</h3>
-                              <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">
-                                {r.description || 'Sin descripción adicional'}
-                              </p>
-                            </div>
+
+                            <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 shrink-0">
+                              {r.points_cost} {unitPlural}
+                            </span>
                           </div>
 
-                          <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/20 shrink-0">
-                            {r.points_cost} {unitPlural}
-                          </span>
-                        </div>
-
-                        {/* Pie de tarjeta: Switch Activo/Inactivo + Editar + Eliminar */}
-                        <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleReward(r.id)}
-                            className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer group"
-                          >
-                            <span
-                              className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
-                                r.is_active ? 'bg-emerald-500 justify-end' : 'bg-slate-700 justify-start'
-                              }`}
-                            >
-                              <span className="w-4 h-4 rounded-full bg-white shadow" />
-                            </span>
-                            <span className={r.is_active ? 'text-emerald-300' : 'text-slate-400'}>
-                              {r.is_active ? 'Activo' : 'Inactivo'}
-                            </span>
-                          </button>
-
-                          <div className="flex items-center gap-1.5">
+                          {/* Pie de tarjeta: Switch Activo/Inactivo + Editar + Eliminar */}
+                          <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between">
                             <button
                               type="button"
-                              onClick={() => openEditRewardModal(r)}
-                              title="Editar beneficio"
-                              className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white cursor-pointer transition"
+                              disabled={isToggling}
+                              onClick={() => handleToggleReward(r.id)}
+                              className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed group"
                             >
-                              <Pencil className="w-3.5 h-3.5" />
+                              <span
+                                className={`w-9 h-5 rounded-full p-0.5 transition-colors flex items-center ${
+                                  r.is_active ? 'bg-emerald-500 justify-end' : 'bg-slate-700 justify-start'
+                                }`}
+                              >
+                                <span className="w-4 h-4 rounded-full bg-white shadow" />
+                              </span>
+                              {isToggling ? (
+                                <span className="inline-flex items-center gap-1 text-slate-400">
+                                  <Loader2 className="w-3 h-3 animate-spin" /> Actualizando...
+                                </span>
+                              ) : (
+                                <span className={r.is_active ? 'text-emerald-300' : 'text-slate-400'}>
+                                  {r.is_active ? 'Activo' : 'Inactivo'}
+                                </span>
+                              )}
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteRewardTarget(r)}
-                              title="Eliminar beneficio"
-                              className="p-2 rounded-xl bg-slate-900 hover:bg-red-500/15 border border-slate-800 hover:border-red-500/30 text-slate-400 hover:text-red-300 cursor-pointer transition"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={isToggling}
+                                onClick={() => openEditRewardModal(r)}
+                                title="Editar beneficio"
+                                className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white disabled:opacity-40 cursor-pointer transition"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isToggling}
+                                onClick={() => setDeleteRewardTarget(r)}
+                                title="Eliminar beneficio"
+                                className="p-2 rounded-xl bg-slate-900 hover:bg-red-500/15 border border-slate-800 hover:border-red-500/30 text-slate-400 hover:text-red-300 disabled:opacity-40 cursor-pointer transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 
@@ -1565,8 +1620,9 @@ export default function MerchantDashboard() {
               </h2>
               <button
                 type="button"
+                disabled={savingReward}
                 onClick={() => setRewardModalOpen(false)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1577,10 +1633,11 @@ export default function MerchantDashboard() {
                 <label className="text-xs text-slate-400 block mb-1">Nombre del premio</label>
                 <input
                   required
+                  disabled={savingReward}
                   value={rewardForm.title}
                   onChange={(e) => setRewardForm({ ...rewardForm, title: e.target.value })}
                   placeholder="Ej. Café Americano Gratis o 20% de Descuento"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500 disabled:opacity-60"
                 />
               </div>
 
@@ -1588,10 +1645,11 @@ export default function MerchantDashboard() {
                 <label className="text-xs text-slate-400 block mb-1">Descripción o condiciones (opcional)</label>
                 <textarea
                   rows={2}
+                  disabled={savingReward}
                   value={rewardForm.description}
                   onChange={(e) => setRewardForm({ ...rewardForm, description: e.target.value })}
                   placeholder="Ej. Válido de lunes a viernes en local"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500 disabled:opacity-60"
                 />
               </div>
 
@@ -1603,9 +1661,10 @@ export default function MerchantDashboard() {
                   type="number"
                   required
                   min={1}
+                  disabled={savingReward}
                   value={rewardForm.points_cost}
                   onChange={(e) => setRewardForm({ ...rewardForm, points_cost: Number(e.target.value) })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500 disabled:opacity-60"
                 />
               </div>
 
@@ -1613,6 +1672,7 @@ export default function MerchantDashboard() {
                 <span className="text-xs text-slate-300">Visible y disponible para canje</span>
                 <input
                   type="checkbox"
+                  disabled={savingReward}
                   checked={rewardForm.is_active}
                   onChange={(e) => setRewardForm({ ...rewardForm, is_active: e.target.checked })}
                   className="accent-emerald-500 w-4 h-4"
@@ -1622,14 +1682,16 @@ export default function MerchantDashboard() {
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
+                  disabled={savingReward}
                   onClick={() => setRewardModalOpen(false)}
-                  className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
+                  className="flex-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
+                  disabled={savingReward}
+                  className="flex-1 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
                 >
                   {editingReward ? 'Guardar Cambios' : 'Crear Beneficio'}
                 </button>
@@ -1667,24 +1729,33 @@ export default function MerchantDashboard() {
             <div className="flex gap-2 pt-1">
               <button
                 type="button"
+                disabled={savingReward}
                 onClick={() => setConfirmSaveRewardOpen(false)}
-                className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
+                className="flex-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
               >
                 Volver a revisar
               </button>
               <button
                 type="button"
+                disabled={savingReward}
                 onClick={handleConfirmSaveReward}
-                className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
+                className="flex-1 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-70 disabled:cursor-not-allowed text-slate-950 font-semibold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer"
               >
-                {editingReward ? 'Sí, actualizar' : 'Sí, crear'}
+                {savingReward ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Procesando...</span>
+                  </>
+                ) : editingReward ? (
+                  'Sí, actualizar'
+                ) : (
+                  'Sí, crear'
+                )}
               </button>
             </div>
           </div>
         </div>
       )}
-
-      {/* MODAL CONFIRMAR ELIMINACIÓN DE BENEFICIO */}
 
       {/* MODAL CONFIRMAR ELIMINACIÓN DE BENEFICIO */}
       {deleteRewardTarget && (
@@ -1697,17 +1768,26 @@ export default function MerchantDashboard() {
             <div className="flex gap-2 pt-2">
               <button
                 type="button"
+                disabled={deletingReward}
                 onClick={() => setDeleteRewardTarget(null)}
-                className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
+                className="flex-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
               >
                 Cancelar
               </button>
               <button
                 type="button"
+                disabled={deletingReward}
                 onClick={handleConfirmDeleteReward}
-                className="flex-1 bg-red-500 hover:bg-red-400 text-white font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
+                className="flex-1 bg-red-500 hover:bg-red-400 disabled:opacity-70 disabled:cursor-not-allowed text-white font-semibold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer"
               >
-                Sí, eliminar
+                {deletingReward ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Eliminando...</span>
+                  </>
+                ) : (
+                  'Sí, eliminar'
+                )}
               </button>
             </div>
           </div>
