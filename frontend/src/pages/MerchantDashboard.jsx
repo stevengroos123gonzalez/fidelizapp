@@ -1,9 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   LayoutDashboard, Palette, Gift, Users, QrCode, ScanLine, LogOut, Upload,
   AlertTriangle, CheckCircle2, Copy, ExternalLink, Sparkles, Power,
+  Search, ChevronDown, X, Download, ChevronLeft, ChevronRight, ArrowUpRight,
+  ArrowDownLeft, Phone, UserCheck,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -17,6 +19,134 @@ const COLOR_PRESETS = [
   { name: 'Borgoña & Dorado', bg: '#3B0D1D', text: '#FFF1F2', accent: '#FBBF24' },
 ];
 
+// Selector buscable estilo Select2 (filtra por nombre o teléfono)
+function CustomerSelect2({ customers, value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const boxRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (boxRef.current && !boxRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const selected = customers.find((c) => c.id === value);
+  const filtered = customers.filter((c) => {
+    const q = query.toLowerCase().trim();
+    if (!q) return true;
+    return (
+      c.full_name.toLowerCase().includes(q) ||
+      (c.phone || '').toLowerCase().includes(q) ||
+      (c.email || '').toLowerCase().includes(q)
+    );
+  });
+
+  return (
+    <div ref={boxRef} className="relative w-full sm:w-72">
+      <div
+        onClick={() => setOpen((prev) => !prev)}
+        className="w-full bg-slate-950 border border-slate-800 hover:border-slate-700 rounded-xl px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 cursor-pointer transition"
+      >
+        <div className="flex items-center gap-2 min-w-0">
+          <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+          {selected ? (
+            <span className="truncate text-slate-100 font-medium">
+              {selected.full_name}{' '}
+              {selected.phone && <span className="text-slate-400 font-mono">({selected.phone})</span>}
+            </span>
+          ) : (
+            <span className="text-slate-400 truncate">Filtrar por cliente o teléfono...</span>
+          )}
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          {selected && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onChange('');
+                setQuery('');
+              }}
+              className="p-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+              title="Limpiar filtro"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <ChevronDown className={`w-4 h-4 text-slate-500 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </div>
+      </div>
+
+      {open && (
+        <div className="absolute z-40 mt-1.5 w-full bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl overflow-hidden">
+          <div className="p-2 border-b border-slate-800">
+            <input
+              type="text"
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Escribe nombre o celular..."
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+          <div className="max-h-56 overflow-y-auto divide-y divide-slate-800/50">
+            <button
+              type="button"
+              onClick={() => {
+                onChange('');
+                setOpen(false);
+                setQuery('');
+              }}
+              className={`w-full text-left px-3.5 py-2.5 text-xs hover:bg-slate-800/80 cursor-pointer flex items-center justify-between ${
+                !value ? 'text-emerald-400 font-semibold bg-emerald-500/5' : 'text-slate-300'
+              }`}
+            >
+              <span>Todos los clientes</span>
+              <span className="text-[11px] text-slate-500">{customers.length}</span>
+            </button>
+
+            {filtered.length === 0 ? (
+              <div className="px-3.5 py-4 text-xs text-slate-500 text-center">
+                Sin coincidencias para "{query}"
+              </div>
+            ) : (
+              filtered.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => {
+                    onChange(c.id);
+                    setOpen(false);
+                    setQuery('');
+                  }}
+                  className={`w-full text-left px-3.5 py-2.5 text-xs hover:bg-slate-800/80 cursor-pointer flex items-center justify-between gap-2 ${
+                    value === c.id ? 'bg-emerald-500/10 text-emerald-300' : 'text-slate-200'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium truncate">{c.full_name}</div>
+                    <div className="text-[11px] text-slate-400 font-mono truncate">
+                      {c.phone || c.email || 'Sin teléfono'}
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 shrink-0">
+                    {c.points_balance}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function MerchantDashboard() {
   const { business, setBusiness, logout } = useAuth();
   const [tab, setTab] = useState('overview');
@@ -28,6 +158,22 @@ export default function MerchantDashboard() {
   const [newCashier, setNewCashier] = useState({ full_name: '', username: '', password: '' });
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
+
+  // Estado de Movimientos (Paginado + Filtro Select2)
+  const [allCustomers, setAllCustomers] = useState([]);
+  const [selectedCustomerFilter, setSelectedCustomerFilter] = useState('');
+  const [txTypeFilter, setTxTypeFilter] = useState('');
+  const [txPage, setTxPage] = useState(1);
+  const [txData, setTxData] = useState({ items: [], total: 0, total_pages: 1 });
+  const [loadingTx, setLoadingTx] = useState(false);
+
+  // Estado del Modal de Clientes Afiliados
+  const [showCustomersModal, setShowCustomersModal] = useState(false);
+  const [custSearch, setCustSearch] = useState('');
+  const [custPage, setCustPage] = useState(1);
+  const [custModalData, setCustModalData] = useState({ items: [], total: 0, total_pages: 1 });
+  const [loadingCustModal, setLoadingCustModal] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   const notify = (text) => {
     setToast(text);
@@ -52,11 +198,98 @@ export default function MerchantDashboard() {
       apiRequest('/api/merchant/overview').then(setOverview);
       apiRequest('/api/merchant/rewards').then(setRewards);
       apiRequest('/api/merchant/cashiers').then(setCashiers);
+      apiRequest('/api/merchant/customers?all_records=true').then((res) => setAllCustomers(res.items || []));
     }
   }, [business]);
 
+  // Cargar movimientos paginados
+  const loadTransactions = useCallback(() => {
+    if (!business) return;
+    setLoadingTx(true);
+    const params = new URLSearchParams({
+      page: String(txPage),
+      page_size: '8',
+    });
+    if (selectedCustomerFilter) params.set('customer_id', selectedCustomerFilter);
+    if (txTypeFilter) params.set('tx_type', txTypeFilter);
+
+    apiRequest(`/api/merchant/transactions?${params.toString()}`)
+      .then(setTxData)
+      .catch(console.error)
+      .finally(() => setLoadingTx(false));
+  }, [business, txPage, selectedCustomerFilter, txTypeFilter]);
+
+  useEffect(() => {
+    loadTransactions();
+  }, [loadTransactions]);
+
+  // Cargar clientes paginados dentro del modal
+  const loadModalCustomers = useCallback(() => {
+    if (!showCustomersModal) return;
+    setLoadingCustModal(true);
+    const params = new URLSearchParams({
+      page: String(custPage),
+      page_size: '8',
+    });
+    if (custSearch.trim()) params.set('search', custSearch.trim());
+
+    apiRequest(`/api/merchant/customers?${params.toString()}`)
+      .then(setCustModalData)
+      .catch(console.error)
+      .finally(() => setLoadingCustModal(false));
+  }, [showCustomersModal, custPage, custSearch]);
+
+  useEffect(() => {
+    loadModalCustomers();
+  }, [loadModalCustomers]);
+
+  // Descargar CSV completo de clientes afiliados
+  const handleDownloadCsv = async () => {
+    setExportingCsv(true);
+    try {
+      const params = new URLSearchParams({ all_records: 'true' });
+      if (custSearch.trim()) params.set('search', custSearch.trim());
+      const res = await apiRequest(`/api/merchant/customers?${params.toString()}`);
+      const rows = res.items || [];
+
+      const unitHeader = form.program_type === 'stamps' ? 'Sellos' : 'Puntos';
+      const headers = ['Nombre', 'Telefono', 'Correo', unitHeader, 'Codigo Tarjeta', 'Fecha Registro'];
+      const csvLines = [
+        headers.join(','),
+        ...rows.map((c) => {
+          const dateStr = c.created_at ? new Date(c.created_at).toLocaleDateString('es-PY') : '';
+          return [
+            `"${(c.full_name || '').replace(/"/g, '""')}"`,
+            `"${(c.phone || '').replace(/"/g, '""')}"`,
+            `"${(c.email || '').replace(/"/g, '""')}"`,
+            c.points_balance,
+            `"${c.qr_token}"`,
+            `"${dateStr}"`,
+          ].join(',');
+        }),
+      ];
+
+      const blob = new Blob(['\uFEFF' + csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `clientes_${business.slug}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      notify(`CSV descargado (${rows.length} clientes)`);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
   if (!form) return null;
 
+  const isStamps = form.program_type === 'stamps';
+  const unitPlural = isStamps ? 'sellos' : 'pts';
   const contrast = getContrastRatio(form.card_bg_color, form.card_text_color);
   const publicJoinUrl = `${window.location.origin}/c/${business.slug}`;
 
@@ -132,6 +365,19 @@ export default function MerchantDashboard() {
     setCashiers(cashiers.map((c) => (c.id === id ? updated : c)));
   };
 
+  const formatDateTime = (iso) => {
+    try {
+      return new Intl.DateTimeFormat('es-PY', {
+        day: '2-digit',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date(iso));
+    } catch {
+      return '';
+    }
+  };
+
   const navItems = [
     { id: 'overview', label: 'Resumen', icon: LayoutDashboard },
     { id: 'brand', label: 'Diseño y Reglas', icon: Palette },
@@ -202,53 +448,222 @@ export default function MerchantDashboard() {
           </div>
         )}
 
-        {/* TAB 1: RESUMEN */}
+        {/* TAB 1: RESUMEN REDISEÑADO */}
         {tab === 'overview' && overview && (
           <div className="space-y-6">
-            <div>
-              <h1 className="text-xl font-bold">Resumen de Fidelización</h1>
-              <p className="text-xs text-slate-400 mt-0.5">Actividad reciente de tus clientes y movimientos en caja</p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h1 className="text-xl font-bold">Resumen de Fidelización</h1>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Controla tus clientes afiliados y cada movimiento registrado en caja
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { setCustPage(1); setCustSearch(''); setShowCustomersModal(true); }}
+                className="self-start sm:self-auto px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-medium text-slate-200 flex items-center gap-2 cursor-pointer transition"
+              >
+                <Users className="w-3.5 h-3.5 text-emerald-400" />
+                Ver directorio de clientes
+              </button>
             </div>
 
+            {/* Tarjetas KPI */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-                <div className="text-xs text-slate-400">Clientes afiliados</div>
-                <div className="text-3xl font-bold mt-1">{overview.total_cards}</div>
-              </div>
-              <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-                <div className="text-xs text-slate-400">
-                  {form.program_type === 'stamps' ? 'Sellos entregados' : 'Puntos entregados'}
+              {/* KPI Clicable: Clientes Afiliados */}
+              <button
+                type="button"
+                onClick={() => { setCustPage(1); setCustSearch(''); setShowCustomersModal(true); }}
+                className="group text-left bg-slate-900/90 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/50 rounded-2xl p-5 transition cursor-pointer relative overflow-hidden"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-400 group-hover:text-slate-200 transition">
+                    Clientes afiliados
+                  </span>
+                  <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
+                    <UserCheck className="w-4 h-4" />
+                  </div>
                 </div>
-                <div className="text-3xl font-bold text-emerald-400 mt-1">+{overview.total_earned}</div>
-              </div>
-              <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-                <div className="text-xs text-slate-400">
-                  {form.program_type === 'stamps' ? 'Sellos canjeados' : 'Puntos canjeados'}
+                <div className="flex items-baseline justify-between mt-2">
+                  <div className="text-3xl font-extrabold tracking-tight">{overview.total_cards}</div>
+                  <span className="text-[11px] font-medium text-emerald-400 flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
+                    Ver detalle <ArrowUpRight className="w-3.5 h-3.5" />
+                  </span>
                 </div>
-                <div className="text-3xl font-bold text-indigo-400 mt-1">{overview.total_redeemed}</div>
+              </button>
+
+              {/* KPI 2: Entregados */}
+              <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-400">
+                    {isStamps ? 'Sellos entregados' : 'Puntos entregados'}
+                  </span>
+                  <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center">
+                    <ArrowUpRight className="w-4 h-4" />
+                  </div>
+                </div>
+                <div className="text-3xl font-extrabold text-emerald-400 mt-2">
+                  +{overview.total_earned}{' '}
+                  <span className="text-xs font-normal text-slate-400">{unitPlural}</span>
+                </div>
+              </div>
+
+              {/* KPI 3: Canjeados */}
+              <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-slate-400">
+                    {isStamps ? 'Sellos canjeados' : 'Puntos canjeados'}
+                  </span>
+                  <div className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-400 flex items-center justify-center">
+                    <Gift className="w-4 h-4" />
+                  </div>
+                </div>
+                <div className="text-3xl font-extrabold text-indigo-400 mt-2">
+                  {overview.total_redeemed}{' '}
+                  <span className="text-xs font-normal text-slate-400">{unitPlural}</span>
+                </div>
               </div>
             </div>
 
-            <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-              <h2 className="text-sm font-semibold mb-4">Últimos movimientos</h2>
-              {overview.recent_transactions.length === 0 ? (
-                <p className="text-xs text-slate-400">Aún no hay movimientos registrados. Comparte tu QR de mostrador para empezar.</p>
+            {/* Historial de Movimientos con Select2 + Filtros + Paginado */}
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold">Historial de Movimientos</h2>
+                  <p className="text-[11px] text-slate-400">
+                    {txData.total} operación{txData.total === 1 ? '' : 'es'} registrada{txData.total === 1 ? '' : 's'}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {/* Filtro Select2 de clientes por nombre o teléfono */}
+                  <CustomerSelect2
+                    customers={allCustomers}
+                    value={selectedCustomerFilter}
+                    onChange={(val) => {
+                      setSelectedCustomerFilter(val);
+                      setTxPage(1);
+                    }}
+                  />
+
+                  {/* Filtro rápido por tipo de movimiento */}
+                  <div className="flex bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs">
+                    {[
+                      { id: '', label: 'Todos' },
+                      { id: 'earn', label: 'Sumados' },
+                      { id: 'redeem', label: 'Canjes' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setTxTypeFilter(opt.id);
+                          setTxPage(1);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer transition ${
+                          txTypeFilter === opt.id
+                            ? 'bg-slate-800 text-white'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Lista / Tabla de Movimientos */}
+              {loadingTx ? (
+                <div className="py-10 text-center text-xs text-slate-400">Cargando movimientos...</div>
+              ) : txData.items.length === 0 ? (
+                <div className="py-10 text-center border border-dashed border-slate-800 rounded-2xl space-y-1">
+                  <p className="text-xs font-medium text-slate-300">No hay movimientos para mostrar</p>
+                  <p className="text-[11px] text-slate-500">
+                    {selectedCustomerFilter || txTypeFilter
+                      ? 'Prueba quitando los filtros activos.'
+                      : 'Escanea la tarjeta de un cliente desde Modo Caja para registrar el primero.'}
+                  </p>
+                </div>
               ) : (
-                <div className="divide-y divide-slate-800/80">
-                  {overview.recent_transactions.map((tx) => (
-                    <div key={tx.id} className="py-3 flex items-center justify-between text-sm">
-                      <div>
-                        <span className="font-medium">{tx.customer_name}</span>
-                        <span className="text-xs text-slate-400 block">
-                          {tx.note || (tx.tx_type === 'earn' ? 'Acreditación registrada' : 'Canje de premio')}
-                        </span>
-                      </div>
-                      <span className={`font-bold ${tx.tx_type === 'earn' ? 'text-emerald-400' : 'text-indigo-400'}`}>
-                        {tx.tx_type === 'earn' ? `+${tx.points}` : `-${tx.points}`}{' '}
-                        {form.program_type === 'stamps' ? 'sellos' : 'pts'}
-                      </span>
-                    </div>
-                  ))}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800/80 text-[11px] uppercase tracking-wider text-slate-500">
+                        <th className="py-2.5 px-3 font-medium">Cliente</th>
+                        <th className="py-2.5 px-3 font-medium">Detalle</th>
+                        <th className="py-2.5 px-3 font-medium hidden sm:table-cell">Fecha</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Cantidad</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 text-sm">
+                      {txData.items.map((tx) => {
+                        const isEarn = tx.tx_type === 'earn';
+                        return (
+                          <tr key={tx.id} className="hover:bg-slate-800/30 transition">
+                            <td className="py-3 px-3">
+                              <div className="font-medium text-slate-100">{tx.customer_name}</div>
+                              <div className="text-[11px] text-slate-400 font-mono">{tx.customer_phone}</div>
+                            </td>
+                            <td className="py-3 px-3">
+                              <span
+                                className={`inline-flex items-center gap-1 text-xs px-2.5 py-0.5 rounded-full font-medium ${
+                                  isEarn
+                                    ? 'bg-emerald-500/10 text-emerald-300'
+                                    : 'bg-indigo-500/10 text-indigo-300'
+                                }`}
+                              >
+                                {isEarn ? (
+                                  <ArrowUpRight className="w-3 h-3" />
+                                ) : (
+                                  <ArrowDownLeft className="w-3 h-3" />
+                                )}
+                                {tx.note || (isEarn ? 'Acreditación en caja' : 'Canje de beneficio')}
+                              </span>
+                            </td>
+                            <td className="py-3 px-3 text-xs text-slate-400 hidden sm:table-cell">
+                              {formatDateTime(tx.created_at)}
+                            </td>
+                            <td
+                              className={`py-3 px-3 text-right font-bold whitespace-nowrap ${
+                                isEarn ? 'text-emerald-400' : 'text-indigo-400'
+                              }`}
+                            >
+                              {isEarn ? `+${tx.points}` : `-${tx.points}`} {unitPlural}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+
+              {/* Controles de Paginación */}
+              {txData.total_pages > 1 && (
+                <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
+                  <span>
+                    Página <strong className="text-slate-200">{txData.page}</strong> de{' '}
+                    <strong className="text-slate-200">{txData.total_pages}</strong>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={txData.page <= 1}
+                      onClick={() => setTxPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" /> Anterior
+                    </button>
+                    <button
+                      type="button"
+                      disabled={txData.page >= txData.total_pages}
+                      onClick={() => setTxPage((p) => Math.min(txData.total_pages, p + 1))}
+                      className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                    >
+                      Siguiente <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -347,10 +762,10 @@ export default function MerchantDashboard() {
               {/* Configuración específica según Puntos o Sellos */}
               <div className="bg-slate-950/70 border border-slate-800/80 rounded-2xl p-4 space-y-4">
                 <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  2. Reglas de {form.program_type === 'stamps' ? 'Sellos' : 'Puntos'}
+                  2. Reglas de {isStamps ? 'Sellos' : 'Puntos'}
                 </h3>
 
-                {form.program_type === 'stamps' ? (
+                {isStamps ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="text-xs text-slate-400">Cantidad de sellos para llenar la tarjeta</label>
@@ -466,7 +881,7 @@ export default function MerchantDashboard() {
                     <span className="text-[9px] uppercase tracking-widest opacity-70">PASS</span>
                   </div>
 
-                  {form.program_type === 'stamps' ? (
+                  {isStamps ? (
                     <div className="mb-5">
                       <div className="flex justify-between text-[11px] opacity-80 mb-2">
                         <span>Sellos acumulados</span>
@@ -516,7 +931,7 @@ export default function MerchantDashboard() {
             <form onSubmit={handleAddReward} className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 space-y-3 h-fit">
               <h2 className="font-semibold text-base">Agregar Beneficio</h2>
               <p className="text-xs text-slate-400">
-                Define qué premios pueden canjear tus clientes según sus {form.program_type === 'stamps' ? 'sellos' : 'puntos'}.
+                Define qué premios pueden canjear tus clientes según sus {isStamps ? 'sellos' : 'puntos'}.
               </p>
               <input
                 required
@@ -533,7 +948,7 @@ export default function MerchantDashboard() {
               />
               <div>
                 <label className="text-xs text-slate-400">
-                  {form.program_type === 'stamps' ? 'Sellos requeridos' : 'Costo en puntos'}
+                  {isStamps ? 'Sellos requeridos' : 'Costo en puntos'}
                 </label>
                 <input
                   type="number"
@@ -561,7 +976,7 @@ export default function MerchantDashboard() {
                     <div className="flex items-center gap-2">
                       <span className="font-semibold">{r.title}</span>
                       <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-semibold">
-                        {r.points_cost} {form.program_type === 'stamps' ? 'sellos' : 'pts'}
+                        {r.points_cost} {unitPlural}
                       </span>
                     </div>
                     {r.description && <p className="text-xs text-slate-400 mt-0.5">{r.description}</p>}
@@ -662,6 +1077,122 @@ export default function MerchantDashboard() {
           </div>
         )}
       </main>
+
+      {/* MODAL DE CLIENTES AFILIADOS (Paginado + Buscador + Descarga CSV) */}
+      {showCustomersModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+              <div>
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <Users className="w-4 h-4 text-emerald-400" /> Clientes Afiliados ({custModalData.total})
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Listado completo de clientes registrados en {business.name}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCustomersModal(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Barra de búsqueda y botón CSV */}
+            <div className="flex flex-col sm:flex-row gap-2.5 justify-between">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
+                <input
+                  type="text"
+                  value={custSearch}
+                  onChange={(e) => {
+                    setCustSearch(e.target.value);
+                    setCustPage(1);
+                  }}
+                  placeholder="Buscar por nombre o número de teléfono..."
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadCsv}
+                disabled={exportingCsv || custModalData.total === 0}
+                className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-semibold px-4 py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer transition shrink-0"
+              >
+                <Download className="w-4 h-4" />
+                {exportingCsv ? 'Generando CSV...' : 'Descargar CSV'}
+              </button>
+            </div>
+
+            {/* Tabla paginada de clientes */}
+            <div className="overflow-x-auto border border-slate-800/80 rounded-2xl bg-slate-950/60">
+              {loadingCustModal ? (
+                <div className="py-10 text-center text-xs text-slate-400">Cargando clientes...</div>
+              ) : custModalData.items.length === 0 ? (
+                <div className="py-10 text-center text-xs text-slate-500">
+                  No se encontraron clientes con ese criterio.
+                </div>
+              ) : (
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-500">
+                      <th className="py-3 px-4 font-medium">Nombre</th>
+                      <th className="py-3 px-4 font-medium">Teléfono / Contacto</th>
+                      <th className="py-3 px-4 font-medium text-right">
+                        {isStamps ? 'Sellos' : 'Puntos'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60 text-xs">
+                    {custModalData.items.map((c) => (
+                      <tr key={c.id} className="hover:bg-slate-900/70 transition">
+                        <td className="py-3 px-4 font-medium text-slate-100">{c.full_name}</td>
+                        <td className="py-3 px-4 text-slate-300 font-mono">
+                          <span className="inline-flex items-center gap-1.5">
+                            <Phone className="w-3 h-3 text-slate-500" />
+                            {c.phone || c.email || '—'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-bold text-emerald-400">
+                          {c.points_balance} {unitPlural}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {/* Paginado del Modal */}
+            <div className="flex items-center justify-between text-xs text-slate-400 pt-1">
+              <span>
+                Página <strong className="text-slate-200">{custModalData.page}</strong> de{' '}
+                <strong className="text-slate-200">{custModalData.total_pages}</strong>
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={custModalData.page <= 1}
+                  onClick={() => setCustPage((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /> Anterior
+                </button>
+                <button
+                  type="button"
+                  disabled={custModalData.page >= custModalData.total_pages}
+                  onClick={() => setCustPage((p) => Math.min(custModalData.total_pages, p + 1))}
+                  className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                >
+                  Siguiente <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

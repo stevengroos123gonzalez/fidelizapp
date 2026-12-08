@@ -326,31 +326,134 @@ def merchant_overview(user: AppUser = Depends(require_roles("merchant_owner")), 
         .filter(PointTransaction.business_id == user.business_id, PointTransaction.tx_type == "redeem")
         .scalar()
     )
-    recent_rows = (
-        db.query(PointTransaction, LoyaltyCard, EndCustomer)
-        .join(LoyaltyCard, PointTransaction.card_id == LoyaltyCard.id)
-        .join(EndCustomer, LoyaltyCard.customer_id == EndCustomer.id)
-        .filter(PointTransaction.business_id == user.business_id)
-        .order_by(PointTransaction.created_at.desc())
-        .limit(15)
-        .all()
+    active_rewards = (
+        db.query(Reward)
+        .filter(Reward.business_id == user.business_id, Reward.is_active == True)
+        .count()
     )
-    recent = [
-        {
-            "id": str(tx.id),
-            "customer_name": cust.full_name,
-            "tx_type": tx.tx_type,
-            "points": tx.points,
-            "note": tx.note,
-            "created_at": tx.created_at.isoformat(),
-        }
-        for tx, _, cust in recent_rows
-    ]
     return {
         "total_cards": total_cards,
         "total_earned": int(total_earned or 0),
         "total_redeemed": int(total_redeemed or 0),
-        "recent_transactions": recent,
+        "active_rewards": active_rewards,
+    }
+
+
+@app.get("/api/merchant/transactions")
+def merchant_transactions(
+    page: int = 1,
+    page_size: int = 10,
+    customer_id: str | None = None,
+    tx_type: str | None = None,
+    search: str | None = None,
+    user: AppUser = Depends(require_roles("merchant_owner")),
+    db: Session = Depends(get_db),
+):
+    page = max(1, page)
+    page_size = min(max(1, page_size), 50)
+
+    query = (
+        db.query(PointTransaction, LoyaltyCard, EndCustomer)
+        .join(LoyaltyCard, PointTransaction.card_id == LoyaltyCard.id)
+        .join(EndCustomer, LoyaltyCard.customer_id == EndCustomer.id)
+        .filter(PointTransaction.business_id == user.business_id)
+    )
+
+    if customer_id:
+        query = query.filter(EndCustomer.id == customer_id)
+    if tx_type in ("earn", "redeem"):
+        query = query.filter(PointTransaction.tx_type == tx_type)
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            (EndCustomer.full_name.ilike(term)) | (EndCustomer.phone.ilike(term))
+        )
+
+    total = query.count()
+    total_pages = max(1, math.ceil(total / page_size))
+    rows = (
+        query.order_by(PointTransaction.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    items = [
+        {
+            "id": str(tx.id),
+            "customer_id": str(cust.id),
+            "customer_name": cust.full_name,
+            "customer_phone": cust.phone or cust.email or "—",
+            "tx_type": tx.tx_type,
+            "points": tx.points,
+            "purchase_amount": float(tx.purchase_amount) if tx.purchase_amount else None,
+            "note": tx.note,
+            "created_at": tx.created_at.isoformat(),
+        }
+        for tx, _, cust in rows
+    ]
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
+
+
+@app.get("/api/merchant/customers")
+def merchant_customers(
+    page: int = 1,
+    page_size: int = 10,
+    search: str | None = None,
+    all_records: bool = False,
+    user: AppUser = Depends(require_roles("merchant_owner")),
+    db: Session = Depends(get_db),
+):
+    query = (
+        db.query(LoyaltyCard, EndCustomer)
+        .join(EndCustomer, LoyaltyCard.customer_id == EndCustomer.id)
+        .filter(LoyaltyCard.business_id == user.business_id)
+    )
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            (EndCustomer.full_name.ilike(term))
+            | (EndCustomer.phone.ilike(term))
+            | (EndCustomer.email.ilike(term))
+        )
+
+    total = query.count()
+    query = query.order_by(LoyaltyCard.points_balance.desc(), EndCustomer.full_name.asc())
+
+    if all_records:
+        rows = query.all()
+        total_pages = 1
+    else:
+        page = max(1, page)
+        page_size = min(max(1, page_size), 50)
+        total_pages = max(1, math.ceil(total / page_size))
+        rows = query.offset((page - 1) * page_size).limit(page_size).all()
+
+    items = [
+        {
+            "id": str(cust.id),
+            "full_name": cust.full_name,
+            "phone": cust.phone or "",
+            "email": cust.email or "",
+            "points_balance": card.points_balance,
+            "qr_token": card.qr_token,
+            "created_at": card.created_at.isoformat(),
+        }
+        for card, cust in rows
+    ]
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
     }
 
 @app.put("/api/merchant/settings")
