@@ -534,7 +534,7 @@ export default function MerchantDashboard() {
         earn_mode: business.earn_mode,
         points_per_unit: business.points_per_unit,
         amount_step: Number(business.amount_step),
-        verification_mode: business.verification_mode,
+        verification_mode: 'phone',
       });
       apiRequest('/api/merchant/overview').then(setOverview);
       apiRequest('/api/merchant/rewards').then(setRewards);
@@ -1357,14 +1357,12 @@ export default function MerchantDashboard() {
 
               <div>
                 <label className="text-xs text-slate-400 block mb-1.5">Método de registro del cliente</label>
-                <select
-                  value={form.verification_mode}
-                  onChange={(e) => setForm({ ...form, verification_mode: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
-                >
-                  <option value="phone">Teléfono celular + PIN de 4 dígitos</option>
-                  <option value="email_otp">Correo electrónico + Código de verificación OTP</option>
-                </select>
+                <div className="w-full bg-slate-950/80 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 flex items-center justify-between">
+                  <span>Teléfono celular + PIN de seguridad de 4 dígitos</span>
+                  <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/20">
+                    Activo
+                  </span>
+                </div>
               </div>
 
               <button type="submit" className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-3 rounded-xl text-sm cursor-pointer">

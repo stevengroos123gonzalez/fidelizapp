@@ -124,7 +124,7 @@ class BusinessSettingsUpdate(BaseModel):
     earn_mode: str = Field(pattern=r"^(amount|visit|manual)$")
     points_per_unit: int = Field(ge=1)
     amount_step: float = Field(gt=0)
-    verification_mode: str = Field(pattern=r"^(phone|email_otp)$")
+    verification_mode: str = Field(default="phone", pattern=r"^phone$")
 
 
 class RewardCreate(BaseModel):
