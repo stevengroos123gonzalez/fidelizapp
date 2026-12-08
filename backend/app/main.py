@@ -104,6 +104,13 @@ class BusinessOnboardCreate(BaseModel):
         return validate_strong_password(v)
 
 
+class EditBusinessAdminRequest(BaseModel):
+    name: str
+    slug: str
+    owner_name: str
+    owner_username: str
+
+
 class ResetPasswordRequest(BaseModel):
     new_password: str
 
@@ -265,24 +272,163 @@ def get_me(user: AppUser = Depends(get_current_user), db: Session = Depends(get_
     }
 
 
-# --- SuperAdmin: Gestión Completa de Comercios ---
+# --- SuperAdmin: Gestión Completa, Ficha 360°, Reportes y Auditoría ---
 @app.get("/api/admin/businesses")
 def list_businesses(admin: AppUser = Depends(require_roles("superadmin")), db: Session = Depends(get_db)):
     businesses = db.query(Business).order_by(Business.created_at.desc()).all()
+    now = datetime.now(timezone.utc)
     result = []
+
     for b in businesses:
-        owner = db.query(AppUser).filter(AppUser.business_id == b.id, AppUser.role == "merchant_owner").first()
-        cards_count = db.query(LoyaltyCard).filter(LoyaltyCard.business_id == b.id).count()
-        tx_count = db.query(PointTransaction).filter(PointTransaction.business_id == b.id).count()
+        staff_users = db.query(AppUser).filter(AppUser.business_id == b.id).all()
+        owner = next((u for u in staff_users if u.role == "merchant_owner"), None)
+
+        role_counts = {"merchant_owner": 0, "store_manager": 0, "supervisor": 0, "cashier": 0}
+        for u in staff_users:
+            if u.role in role_counts:
+                role_counts[u.role] += 1
+
+        total_rewards = db.query(Reward).filter(Reward.business_id == b.id).count()
+        active_rewards = db.query(Reward).filter(Reward.business_id == b.id, Reward.is_active == True).count()
+        total_cards = db.query(LoyaltyCard).filter(LoyaltyCard.business_id == b.id).count()
+        total_transactions = db.query(PointTransaction).filter(PointTransaction.business_id == b.id).count()
+
+        total_earned = (
+            db.query(sql_func.coalesce(sql_func.sum(PointTransaction.points), 0))
+            .filter(PointTransaction.business_id == b.id, PointTransaction.tx_type == "earn")
+            .scalar()
+        )
+        total_redeemed = (
+            db.query(sql_func.coalesce(sql_func.sum(PointTransaction.points), 0))
+            .filter(PointTransaction.business_id == b.id, PointTransaction.tx_type == "redeem")
+            .scalar()
+        )
+        last_tx_at = (
+            db.query(sql_func.max(PointTransaction.created_at))
+            .filter(PointTransaction.business_id == b.id)
+            .scalar()
+        )
+
+        owner_locked = bool(owner and owner.locked_until and owner.locked_until > now)
+
         result.append({
             "business": b,
             "owner_id": str(owner.id) if owner else None,
             "owner_name": owner.full_name if owner else "",
             "owner_username": owner.username if owner else None,
-            "total_cards": cards_count,
-            "total_transactions": tx_count,
+            "owner_is_active": owner.is_active if owner else False,
+            "owner_locked": owner_locked,
+            "total_staff": len(staff_users),
+            "staff_breakdown": role_counts,
+            "total_rewards": total_rewards,
+            "active_rewards": active_rewards,
+            "total_cards": total_cards,
+            "total_transactions": total_transactions,
+            "total_earned": int(total_earned or 0),
+            "total_redeemed": int(total_redeemed or 0),
+            "last_activity_at": last_tx_at.isoformat() if last_tx_at else None,
         })
     return result
+
+
+@app.get("/api/admin/businesses/{business_id}/detail")
+def get_business_detail_admin(
+    business_id: str,
+    admin: AppUser = Depends(require_roles("superadmin")),
+    db: Session = Depends(get_db),
+):
+    biz = db.query(Business).filter(Business.id == business_id).first()
+    if not biz:
+        raise HTTPException(status_code=404, detail="Comercio no encontrado")
+
+    now = datetime.now(timezone.utc)
+    staff_rows = (
+        db.query(AppUser)
+        .filter(AppUser.business_id == biz.id)
+        .order_by(AppUser.created_at.asc())
+        .all()
+    )
+    staff = [
+        {
+            "id": str(u.id),
+            "full_name": u.full_name,
+            "username": u.username,
+            "role": u.role,
+            "is_active": u.is_active,
+            "failed_attempts": u.failed_attempts,
+            "is_locked": bool(u.locked_until and u.locked_until > now),
+            "created_at": u.created_at.isoformat() if u.created_at else None,
+        }
+        for u in staff_rows
+    ]
+
+    rewards_rows = (
+        db.query(Reward)
+        .filter(Reward.business_id == biz.id)
+        .order_by(Reward.points_cost.asc())
+        .all()
+    )
+    rewards = [
+        {
+            "id": str(r.id),
+            "title": r.title,
+            "description": r.description,
+            "points_cost": r.points_cost,
+            "is_active": r.is_active,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rewards_rows
+    ]
+
+    card_rows = (
+        db.query(LoyaltyCard, EndCustomer)
+        .join(EndCustomer, LoyaltyCard.customer_id == EndCustomer.id)
+        .filter(LoyaltyCard.business_id == biz.id)
+        .order_by(LoyaltyCard.points_balance.desc(), LoyaltyCard.created_at.desc())
+        .all()
+    )
+    cards = [
+        {
+            "id": str(c.id),
+            "customer_name": cust.full_name,
+            "customer_phone": cust.phone or cust.email or "—",
+            "points_balance": c.points_balance,
+            "qr_token": c.qr_token,
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+        }
+        for c, cust in card_rows
+    ]
+
+    tx_rows = (
+        db.query(PointTransaction, LoyaltyCard, EndCustomer, AppUser)
+        .join(LoyaltyCard, PointTransaction.card_id == LoyaltyCard.id)
+        .join(EndCustomer, LoyaltyCard.customer_id == EndCustomer.id)
+        .outerjoin(AppUser, PointTransaction.processed_by == AppUser.id)
+        .filter(PointTransaction.business_id == biz.id)
+        .order_by(PointTransaction.created_at.desc())
+        .limit(25)
+        .all()
+    )
+    recent_transactions = [
+        {
+            "id": str(tx.id),
+            "customer_name": cust.full_name,
+            "tx_type": tx.tx_type,
+            "points": tx.points,
+            "note": tx.note,
+            "processed_by": actor.full_name if actor else "Sistema",
+            "created_at": tx.created_at.isoformat() if tx.created_at else None,
+        }
+        for tx, _, cust, actor in tx_rows
+    ]
+
+    return {
+        "business": biz,
+        "staff": staff,
+        "rewards": rewards,
+        "cards": cards,
+        "recent_transactions": recent_transactions,
+    }
 
 
 @app.post("/api/admin/businesses")
@@ -319,6 +465,55 @@ def create_business_with_owner(
     return {"business": biz, "owner_username": owner.username}
 
 
+@app.put("/api/admin/businesses/{business_id}")
+def update_business_admin(
+    business_id: str,
+    payload: EditBusinessAdminRequest,
+    request: Request,
+    admin: AppUser = Depends(require_roles("superadmin")),
+    db: Session = Depends(get_db),
+):
+    biz = db.query(Business).filter(Business.id == business_id).first()
+    if not biz:
+        raise HTTPException(status_code=404, detail="Comercio no encontrado")
+
+    clean_slug = re.sub(r"[^a-z0-9-]", "", payload.slug.lower().strip())
+    if not clean_slug:
+        raise HTTPException(status_code=400, detail="Slug inválido")
+
+    if clean_slug != biz.slug:
+        if db.query(Business).filter(Business.slug == clean_slug).first():
+            raise HTTPException(status_code=400, detail="Ya existe otro comercio con ese slug")
+
+    biz.name = payload.name.strip()
+    biz.slug = clean_slug
+
+    owner = db.query(AppUser).filter(AppUser.business_id == biz.id, AppUser.role == "merchant_owner").first()
+    if owner:
+        clean_username = payload.owner_username.strip()
+        if not clean_username:
+            raise HTTPException(status_code=400, detail="El usuario del dueño es obligatorio")
+        if clean_username != owner.username:
+            if db.query(AppUser).filter(AppUser.username == clean_username).first():
+                raise HTTPException(status_code=400, detail="Ese nombre de usuario ya está en uso")
+        owner.full_name = payload.owner_name.strip()
+        owner.username = clean_username
+
+    log_audit(
+        db,
+        request,
+        "BUSINESS_UPDATED_ADMIN",
+        actor=admin,
+        business_id=biz.id,
+        target_type="business",
+        target_id=biz.id,
+        metadata={"name": biz.name, "slug": biz.slug},
+    )
+    db.commit()
+    db.refresh(biz)
+    return biz
+
+
 @app.patch("/api/admin/businesses/{business_id}/toggle")
 def toggle_business_status(
     business_id: str,
@@ -352,6 +547,131 @@ def reset_owner_password(
     log_audit(db, request, "OWNER_PASSWORD_RESET", actor=admin, business_id=business_id, target_id=owner.id)
     db.commit()
     return {"status": "ok"}
+
+
+@app.patch("/api/admin/users/{user_id}/toggle")
+def admin_toggle_user(
+    user_id: str,
+    request: Request,
+    admin: AppUser = Depends(require_roles("superadmin")),
+    db: Session = Depends(get_db),
+):
+    target_user = db.query(AppUser).filter(AppUser.id == user_id, AppUser.role != "superadmin").first()
+    if not target_user:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+    target_user.is_active = not target_user.is_active
+    if target_user.is_active:
+        target_user.failed_attempts = 0
+        target_user.locked_until = None
+
+    log_audit(
+        db,
+        request,
+        "ADMIN_USER_TOGGLED",
+        actor=admin,
+        business_id=target_user.business_id,
+        target_type="user",
+        target_id=target_user.id,
+        metadata={"username": target_user.username, "is_active": target_user.is_active},
+    )
+    db.commit()
+    return {"id": str(target_user.id), "is_active": target_user.is_active}
+
+
+@app.post("/api/admin/users/{user_id}/reset-password")
+def admin_reset_any_user_password(
+    user_id: str,
+    payload: ResetPasswordRequest,
+    request: Request,
+    admin: AppUser = Depends(require_roles("superadmin")),
+    db: Session = Depends(get_db),
+):
+    target_user = db.query(AppUser).filter(AppUser.id == user_id, AppUser.role != "superadmin").first()
+    if not target_user:
+        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+    target_user.password_hash = hash_password(payload.new_password)
+    target_user.failed_attempts = 0
+    target_user.locked_until = None
+
+    log_audit(
+        db,
+        request,
+        "ADMIN_USER_PASSWORD_RESET",
+        actor=admin,
+        business_id=target_user.business_id,
+        target_type="user",
+        target_id=target_user.id,
+        metadata={"username": target_user.username},
+    )
+    db.commit()
+    return {"status": "ok"}
+
+
+@app.get("/api/admin/audit-logs")
+def list_admin_audit_logs(
+    page: int = 1,
+    page_size: int = 12,
+    business_id: str | None = None,
+    category: str | None = None,
+    admin: AppUser = Depends(require_roles("superadmin")),
+    db: Session = Depends(get_db),
+):
+    page = max(1, page)
+    page_size = min(max(1, page_size), 50)
+
+    query = (
+        db.query(AuditLog, AppUser, Business)
+        .outerjoin(AppUser, AuditLog.actor_user_id == AppUser.id)
+        .outerjoin(Business, AuditLog.business_id == Business.id)
+    )
+
+    if business_id:
+        query = query.filter(AuditLog.business_id == business_id)
+
+    if category == "auth":
+        query = query.filter(AuditLog.action.ilike("LOGIN_%"))
+    elif category == "failed":
+        query = query.filter(AuditLog.action.ilike("LOGIN_FAILED%"))
+    elif category == "business":
+        query = query.filter(AuditLog.action.ilike("BUSINESS_%"))
+    elif category == "security":
+        query = query.filter(
+            (AuditLog.action.ilike("%PASSWORD%"))
+            | (AuditLog.action.ilike("%TOGGLED%"))
+            | (AuditLog.action.ilike("%DELETED%"))
+        )
+
+    total = query.count()
+    total_pages = max(1, math.ceil(total / page_size))
+    rows = (
+        query.order_by(AuditLog.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    items = [
+        {
+            "id": str(log.id),
+            "action": log.action,
+            "actor_name": actor.full_name if actor else "Sistema / Anónimo",
+            "actor_username": actor.username if actor else None,
+            "business_name": biz.name if biz else "Plataforma Central",
+            "ip_address": log.ip_address or "—",
+            "metadata": log.metadata_json or {},
+            "created_at": log.created_at.isoformat() if log.created_at else None,
+        }
+        for log, actor, biz in rows
+    ]
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
 
 
 # --- Comercio: Métricas, Configuración, Logo, Premios y Equipo ---

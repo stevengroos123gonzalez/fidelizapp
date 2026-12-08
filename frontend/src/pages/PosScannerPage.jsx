@@ -2,10 +2,11 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { Link } from 'react-router-dom';
 import {
-  ScanLine, ArrowLeft, PlusCircle, Gift, CheckCircle2, Camera, CameraOff, RefreshCw, UserCheck,
+  ScanLine, ArrowLeft, PlusCircle, Gift, CheckCircle2, Camera, CameraOff, RefreshCw, UserCheck, Loader2,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import LogoutConfirmModal from '../components/LogoutConfirmModal';
 
 export default function PosScannerPage() {
   const { user, business, logout } = useAuth();
@@ -19,6 +20,8 @@ export default function PosScannerPage() {
   const html5QrRef = useRef(null);
   const lastScannedRef = useRef({ token: '', time: 0 });
 
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
+
   // Datos de operación en caja
   const [manualToken, setManualToken] = useState('');
   const [scannedData, setScannedData] = useState(null);
@@ -27,6 +30,7 @@ export default function PosScannerPage() {
   const [selectedReward, setSelectedReward] = useState('');
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
+  const [processing, setProcessing] = useState(false);
 
   const lookupCard = useCallback(async (rawText) => {
     const clean = rawText.includes('/wallet/')
@@ -147,6 +151,8 @@ export default function PosScannerPage() {
 
   const handleEarn = async (e) => {
     e.preventDefault();
+    if (processing) return;
+    setProcessing(true);
     setError('');
     const mode = scannedData.business.earn_mode;
     try {
@@ -163,14 +169,17 @@ export default function PosScannerPage() {
       setFeedback(`+${res.delta} ${label} acreditados. Nuevo saldo: ${res.new_balance} ${label}.`);
       setAmount('');
       setQuantity(1);
-      lookupCard(scannedData.card.qr_token);
+      await lookupCard(scannedData.card.qr_token);
     } catch (err) {
       setError(err.message);
+    } finally {
+      setProcessing(false);
     }
   };
 
   const handleRedeem = async () => {
-    if (!selectedReward) return;
+    if (!selectedReward || processing) return;
+    setProcessing(true);
     setError('');
     const unitShort = scannedData.business.program_type === 'stamps' ? 'sellos' : 'pts';
     try {
@@ -184,13 +193,16 @@ export default function PosScannerPage() {
       });
       setFeedback(`Canje exitoso: ${res.reward_title}. Nuevo saldo: ${res.new_balance} ${unitShort}.`);
       setSelectedReward('');
-      lookupCard(scannedData.card.qr_token);
+      await lookupCard(scannedData.card.qr_token);
     } catch (err) {
       setError(err.message);
+    } finally {
+      setProcessing(false);
     }
   };
 
   const resetCurrentCustomer = () => {
+    if (processing) return;
     setScannedData(null);
     setManualToken('');
     setAmount('');
@@ -216,7 +228,11 @@ export default function PosScannerPage() {
           ) : (
             <span className="text-sm font-semibold">{business?.name} · Caja</span>
           )}
-          <button onClick={logout} className="text-xs text-slate-400 hover:text-white cursor-pointer">
+          <button
+            type="button"
+            onClick={() => setLogoutModalOpen(true)}
+            className="text-xs text-slate-400 hover:text-white cursor-pointer"
+          >
             Cerrar sesión
           </button>
         </div>
@@ -374,10 +390,11 @@ export default function PosScannerPage() {
                         type="number"
                         required
                         min={1}
+                        disabled={processing}
                         value={amount}
                         onChange={(e) => setAmount(e.target.value)}
                         placeholder={`Monto de compra (1 pt cada ${scannedData.business.amount_step})`}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm disabled:opacity-60"
                       />
                     ) : (
                       <div className="space-y-2">
@@ -386,8 +403,9 @@ export default function PosScannerPage() {
                             <button
                               key={n}
                               type="button"
+                              disabled={processing}
                               onClick={() => setQuantity(n)}
-                              className={`flex-1 py-2 rounded-xl text-xs font-bold border cursor-pointer transition ${
+                              className={`flex-1 py-2 rounded-xl text-xs font-bold border cursor-pointer transition disabled:opacity-50 ${
                                 Number(quantity) === n
                                   ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
                                   : 'border-slate-800 bg-slate-950 text-slate-400'
@@ -400,9 +418,10 @@ export default function PosScannerPage() {
                             type="number"
                             min={1}
                             max={100}
+                            disabled={processing}
                             value={quantity}
                             onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
-                            className="w-16 bg-slate-950 border border-slate-800 rounded-xl px-2 py-2 text-center text-xs font-bold"
+                            className="w-16 bg-slate-950 border border-slate-800 rounded-xl px-2 py-2 text-center text-xs font-bold disabled:opacity-60"
                           />
                         </div>
                       </div>
@@ -410,10 +429,19 @@ export default function PosScannerPage() {
 
                     <button
                       type="submit"
-                      className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer"
+                      disabled={processing}
+                      className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 disabled:cursor-not-allowed text-slate-950 font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      <PlusCircle className="w-4 h-4" />
-                      {totalToGive > 0 ? `Sumar +${totalToGive} ${unitLabel}` : `Calcular y Sumar ${unitLabel}`}
+                      {processing ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" /> Procesando...
+                        </>
+                      ) : (
+                        <>
+                          <PlusCircle className="w-4 h-4" />
+                          {totalToGive > 0 ? `Sumar +${totalToGive} ${unitLabel}` : `Calcular y Sumar ${unitLabel}`}
+                        </>
+                      )}
                     </button>
                   </>
                 );
@@ -424,9 +452,10 @@ export default function PosScannerPage() {
             <div className="space-y-3 pt-2 border-t border-slate-800">
               <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Canjear Beneficio</div>
               <select
+                disabled={processing}
                 value={selectedReward}
                 onChange={(e) => setSelectedReward(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm disabled:opacity-60"
               >
                 <option value="">Selecciona un premio...</option>
                 {scannedData.rewards.map((r) => (
@@ -442,24 +471,44 @@ export default function PosScannerPage() {
               </select>
               <button
                 type="button"
-                disabled={!selectedReward}
+                disabled={!selectedReward || processing}
                 onClick={handleRedeem}
-                className="w-full bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 text-white font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full bg-indigo-500 hover:bg-indigo-400 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Gift className="w-4 h-4" /> Confirmar Canje
+                {processing ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" /> Procesando canje...
+                  </>
+                ) : (
+                  <>
+                    <Gift className="w-4 h-4" /> Confirmar Canje
+                  </>
+                )}
               </button>
             </div>
 
             <button
               type="button"
+              disabled={processing}
               onClick={resetCurrentCustomer}
-              className="w-full text-xs text-slate-400 hover:text-slate-200 pt-2 cursor-pointer"
+              className="w-full text-xs text-slate-400 hover:text-slate-200 disabled:opacity-40 pt-2 cursor-pointer"
             >
               Limpiar y escanear siguiente cliente
             </button>
           </div>
         )}
       </div>
+
+      <LogoutConfirmModal
+        open={logoutModalOpen}
+        userName={user?.full_name}
+        onClose={() => setLogoutModalOpen(false)}
+        onConfirm={async () => {
+          setLogoutModalOpen(false);
+          await stopCamera();
+          logout();
+        }}
+      />
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { getContrastRatio } from '../utils/contrast';
+import LogoutConfirmModal from '../components/LogoutConfirmModal';
 
 const COLOR_PRESETS = [
   { name: 'Obsidiana & Esmeralda', bg: '#0F172A', text: '#F8FAFC', accent: '#10B981' },
@@ -450,6 +451,7 @@ export default function MerchantDashboard() {
   const [cashiers, setCashiers] = useState([]);
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const toastTimerRef = useRef(null);
 
   const canManageAll = ['merchant_owner', 'store_manager'].includes(user?.role);
@@ -958,8 +960,9 @@ export default function MerchantDashboard() {
         </div>
 
         <button
-          onClick={logout}
-          className="hidden md:flex items-center gap-2 px-3.5 py-2.5 text-sm text-slate-400 hover:text-white cursor-pointer"
+          type="button"
+          onClick={() => setLogoutModalOpen(true)}
+          className="mt-3 md:mt-0 flex items-center gap-2 px-3.5 py-2.5 text-sm text-slate-400 hover:text-white cursor-pointer"
         >
           <LogOut className="w-4 h-4" /> Cerrar sesión
         </button>
@@ -1701,7 +1704,6 @@ export default function MerchantDashboard() {
 
           return (
             <div className="space-y-6">
-              {/* Encabezado con acción principal */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h1 className="text-xl font-bold">Equipo y Roles Predefinidos</h1>
@@ -1718,7 +1720,6 @@ export default function MerchantDashboard() {
                 </button>
               </div>
 
-              {/* Resumen rápido + Guía de roles */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {Object.values(STAFF_ROLES).map((roleInfo) => {
                   const countByRole = cashiers.filter((c) => c.role === roleInfo.id).length;
@@ -1739,7 +1740,6 @@ export default function MerchantDashboard() {
                 })}
               </div>
 
-              {/* Contenedor principal con Select2, filtros por rol/estado y tarjetas */}
               <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-5">
                 <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
                   <StaffSelect2
@@ -1752,7 +1752,6 @@ export default function MerchantDashboard() {
                   />
 
                   <div className="flex flex-wrap items-center gap-2">
-                    {/* Filtro por Rol */}
                     <div className="flex bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs overflow-x-auto">
                       {[
                         { id: 'all', label: 'Todos los roles' },
@@ -1778,7 +1777,6 @@ export default function MerchantDashboard() {
                       ))}
                     </div>
 
-                    {/* Filtro por Estado */}
                     <div className="flex bg-slate-950 border border-slate-800 rounded-xl p-1 text-xs">
                       {[
                         { id: 'all', label: `Todos (${cashiers.length})` },
@@ -1805,7 +1803,6 @@ export default function MerchantDashboard() {
                   </div>
                 </div>
 
-                {/* Grid de Integrantes */}
                 {paginatedStaff.length === 0 ? (
                   <div className="py-12 text-center border border-dashed border-slate-800 rounded-2xl space-y-2">
                     <Users className="w-8 h-8 text-slate-600 mx-auto" />
@@ -1870,7 +1867,6 @@ export default function MerchantDashboard() {
                             </span>
                           </div>
 
-                          {/* Pie de tarjeta: Switch Activo/Inactivo + Editar + Eliminar */}
                           <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between">
                             <button
                               type="button"
@@ -1923,7 +1919,6 @@ export default function MerchantDashboard() {
                   </div>
                 )}
 
-                {/* Paginación de Equipo */}
                 {filteredStaff.length > 0 && (
                   <div className="pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400">
                     <div className="flex items-center gap-3">
@@ -2521,6 +2516,17 @@ export default function MerchantDashboard() {
           </div>
         </div>
       )}
+
+      {/* MODAL CONFIRMAR CIERRE DE SESIÓN */}
+      <LogoutConfirmModal
+        open={logoutModalOpen}
+        userName={user?.full_name}
+        onClose={() => setLogoutModalOpen(false)}
+        onConfirm={() => {
+          setLogoutModalOpen(false);
+          logout();
+        }}
+      />
     </div>
   );
 }
