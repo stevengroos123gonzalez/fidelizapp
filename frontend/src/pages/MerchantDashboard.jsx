@@ -290,7 +290,8 @@ export default function MerchantDashboard() {
   const [rewardSelectFilter, setRewardSelectFilter] = useState('');
   const [rewardStatusFilter, setRewardStatusFilter] = useState('all'); // 'all' | 'active' | 'inactive'
   const [rewardPage, setRewardPage] = useState(1);
-  const REWARDS_PER_PAGE = 6;
+  const [rewardPageSize, setRewardPageSize] = useState(6);
+  const [confirmSaveRewardOpen, setConfirmSaveRewardOpen] = useState(false);
 
   const [rewardModalOpen, setRewardModalOpen] = useState(false);
   const [editingReward, setEditingReward] = useState(null);
@@ -486,8 +487,13 @@ export default function MerchantDashboard() {
     setRewardModalOpen(true);
   };
 
-  const handleSaveReward = async (e) => {
+  const handleRequestConfirmReward = (e) => {
     e.preventDefault();
+    setError('');
+    setConfirmSaveRewardOpen(true);
+  };
+
+  const handleConfirmSaveReward = async () => {
     setError('');
     try {
       if (editingReward) {
@@ -500,7 +506,7 @@ export default function MerchantDashboard() {
             .map((r) => (r.id === updated.id ? updated : r))
             .sort((a, b) => a.points_cost - b.points_cost)
         );
-        notify('Beneficio actualizado');
+        notify('Beneficio actualizado correctamente');
       } else {
         const created = await apiRequest('/api/merchant/rewards', {
           method: 'POST',
@@ -509,9 +515,11 @@ export default function MerchantDashboard() {
         setRewards([...rewards, created].sort((a, b) => a.points_cost - b.points_cost));
         notify('Beneficio creado correctamente');
       }
+      setConfirmSaveRewardOpen(false);
       setRewardModalOpen(false);
       setEditingReward(null);
     } catch (err) {
+      setConfirmSaveRewardOpen(false);
       setError(err.message);
     }
   };
@@ -1123,11 +1131,11 @@ export default function MerchantDashboard() {
             return true;
           });
 
-          const totalRewardPages = Math.max(1, Math.ceil(filteredRewards.length / REWARDS_PER_PAGE));
+          const totalRewardPages = Math.max(1, Math.ceil(filteredRewards.length / rewardPageSize));
           const safeRewardPage = Math.min(rewardPage, totalRewardPages);
           const paginatedRewards = filteredRewards.slice(
-            (safeRewardPage - 1) * REWARDS_PER_PAGE,
-            safeRewardPage * REWARDS_PER_PAGE
+            (safeRewardPage - 1) * rewardPageSize,
+            safeRewardPage * rewardPageSize
           );
 
           const activeCount = rewards.filter((r) => r.is_active).length;
@@ -1303,14 +1311,29 @@ export default function MerchantDashboard() {
                 )}
 
                 {/* Paginación de Beneficios */}
-                {filteredRewards.length > REWARDS_PER_PAGE && (
-                  <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
-                    <span>
-                      Mostrando <strong className="text-slate-200">{paginatedRewards.length}</strong> de{' '}
-                      <strong className="text-slate-200">{filteredRewards.length}</strong> · Página{' '}
-                      <strong className="text-slate-200">{safeRewardPage}</strong> de{' '}
-                      <strong className="text-slate-200">{totalRewardPages}</strong>
-                    </span>
+                {filteredRewards.length > 0 && (
+                  <div className="pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-400">
+                    <div className="flex items-center gap-3">
+                      <span>
+                        Mostrando <strong className="text-slate-200">{paginatedRewards.length}</strong> de{' '}
+                        <strong className="text-slate-200">{filteredRewards.length}</strong> · Página{' '}
+                        <strong className="text-slate-200">{safeRewardPage}</strong> de{' '}
+                        <strong className="text-slate-200">{totalRewardPages}</strong>
+                      </span>
+                      <select
+                        value={rewardPageSize}
+                        onChange={(e) => {
+                          setRewardPageSize(Number(e.target.value));
+                          setRewardPage(1);
+                        }}
+                        className="bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 text-xs text-slate-300"
+                      >
+                        <option value={6}>6 / pág</option>
+                        <option value={12}>12 / pág</option>
+                        <option value={24}>24 / pág</option>
+                      </select>
+                    </div>
+
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -1549,69 +1572,47 @@ export default function MerchantDashboard() {
               </button>
             </div>
 
-            <form onSubmit={handleSaveReward} className="space-y-4">
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Nombre del premio</label>
-                <input
-                  required
-                  value={rewardForm.title}
-                  onChange={(e) => setRewardForm({ ...rewardForm, title: e.target.value })}
-                  placeholder="Ej. Café Americano Gratis o 20% de Descuento"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-                />
+            {/* MODAL CONFIRMAR CREACIÓN / EDICIÓN DE BENEFICIO */}
+      {confirmSaveRewardOpen && (
+        <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-3xl p-6 space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold text-slate-100">
+              {editingReward ? '¿Confirmar cambios del beneficio?' : '¿Confirmar nuevo beneficio?'}
+            </h3>
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-2 text-xs">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Premio:</span>
+                <span className="font-semibold text-slate-100 text-right">{rewardForm.title}</span>
               </div>
-
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">Descripción o condiciones (opcional)</label>
-                <textarea
-                  rows={2}
-                  value={rewardForm.description}
-                  onChange={(e) => setRewardForm({ ...rewardForm, description: e.target.value })}
-                  placeholder="Ej. Válido de lunes a viernes en local"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-                />
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Costo:</span>
+                <span className="font-bold text-emerald-400">
+                  {rewardForm.points_cost} {unitPlural}
+                </span>
               </div>
-
-              <div>
-                <label className="text-xs text-slate-400 block mb-1">
-                  {isStamps ? 'Sellos requeridos para canjear' : 'Puntos requeridos para canjear'}
-                </label>
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  value={rewardForm.points_cost}
-                  onChange={(e) => setRewardForm({ ...rewardForm, points_cost: Number(e.target.value) })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-                />
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-400">Estado:</span>
+                <span className={rewardForm.is_active ? 'text-emerald-300' : 'text-slate-400'}>
+                  {rewardForm.is_active ? 'Activo y visible' : 'Pausado'}
+                </span>
               </div>
-
-              <label className="flex items-center justify-between bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 cursor-pointer">
-                <span className="text-xs text-slate-300">Visible y disponible para canje</span>
-                <input
-                  type="checkbox"
-                  checked={rewardForm.is_active}
-                  onChange={(e) => setRewardForm({ ...rewardForm, is_active: e.target.checked })}
-                  className="accent-emerald-500 w-4 h-4"
-                />
-              </label>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setRewardModalOpen(false)}
-                  className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
-                >
-                  {editingReward ? 'Guardar Cambios' : 'Crear Beneficio'}
-                </button>
-              </div>
-            </form>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmSaveRewardOpen(false)}
+                className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
+              >
+                Volver a revisar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSaveReward}
+                className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
+              >
+                {editingReward ? 'Sí, actualizar' : 'Sí, crear'}
+              </button>
+            </div>
           </div>
         </div>
       )}
