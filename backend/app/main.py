@@ -135,6 +135,7 @@ class CustomerAuthInit(BaseModel):
     business_slug: str
     full_name: str | None = None
     phone: str | None = None
+    pin: str | None = None
     email: str | None = None
 
 class CustomerVerifyOtp(BaseModel):
@@ -525,28 +526,64 @@ def customer_access_init(payload: CustomerAuthInit, db: Session = Depends(get_db
     if not biz:
         raise HTTPException(status_code=404, detail="Comercio no encontrado")
 
+    # Modo 1: Teléfono + PIN de 4 dígitos (ISO 27001 A.8.5)
     if biz.verification_mode == "phone":
         if not payload.phone:
             raise HTTPException(status_code=400, detail="Ingresa tu número de teléfono")
         clean_phone = re.sub(r"\s+", "", payload.phone.strip())
         customer = db.query(EndCustomer).filter(EndCustomer.phone == clean_phone).first()
+        now = datetime.now(timezone.utc)
+
+        # Cliente nuevo -> pedir nombre y creación de PIN de 4 dígitos
         if not customer:
-            if not payload.full_name:
-                return {"status": "NEEDS_NAME", "message": "Completa tu nombre para crear tu tarjeta"}
-            customer = EndCustomer(full_name=payload.full_name.strip(), phone=clean_phone)
+            if not payload.full_name or not payload.pin:
+                return {"status": "NEEDS_REGISTER", "message": "Crea tu cuenta con nombre y PIN de 4 dígitos"}
+            if not re.fullmatch(r"\d{4}", payload.pin.strip()):
+                raise HTTPException(status_code=400, detail="El PIN debe tener exactamente 4 números")
+            customer = EndCustomer(
+                full_name=payload.full_name.strip(),
+                phone=clean_phone,
+                pin_hash=hash_password(payload.pin.strip()),
+            )
             db.add(customer)
             db.flush()
+            card = _get_or_create_card(db, biz, customer)
+            db.commit()
+            return {"status": "READY", "qr_token": card.qr_token, "customer_id": str(customer.id)}
+
+        # Cliente existente -> exigir verificación con su PIN de 4 dígitos
+        if customer.pin_locked_until and customer.pin_locked_until > now:
+            raise HTTPException(status_code=423, detail="Tarjeta bloqueada 15 min por intentos fallidos.")
+
+        if not payload.pin:
+            return {"status": "NEEDS_PIN", "message": "Ingresa tu PIN de 4 dígitos para abrir tu tarjeta"}
+
+        # Si es un usuario antiguo creado antes de activar PIN, le asignamos el PIN que ingrese
+        if not customer.pin_hash:
+            if not re.fullmatch(r"\d{4}", payload.pin.strip()):
+                raise HTTPException(status_code=400, detail="El PIN debe tener exactamente 4 números")
+            customer.pin_hash = hash_password(payload.pin.strip())
+        elif not verify_password(payload.pin.strip(), customer.pin_hash):
+            customer.pin_failed_attempts += 1
+            if customer.pin_failed_attempts >= 5:
+                customer.pin_locked_until = now + timedelta(minutes=15)
+            db.commit()
+            raise HTTPException(status_code=401, detail="PIN incorrecto")
+
+        customer.pin_failed_attempts = 0
+        customer.pin_locked_until = None
         card = _get_or_create_card(db, biz, customer)
         db.commit()
         return {"status": "READY", "qr_token": card.qr_token, "customer_id": str(customer.id)}
 
+    # Modo 2: Correo + Código OTP
     if not payload.email:
         raise HTTPException(status_code=400, detail="Ingresa tu correo electrónico")
     clean_email = payload.email.strip().lower()
     customer = db.query(EndCustomer).filter(EndCustomer.email == clean_email).first()
     if not customer:
         if not payload.full_name:
-            return {"status": "NEEDS_NAME", "message": "Completa tu nombre para enviarte el código"}
+            return {"status": "NEEDS_REGISTER", "message": "Completa tu nombre para enviarte el código"}
         customer = EndCustomer(full_name=payload.full_name.strip(), email=clean_email)
         db.add(customer)
         db.flush()

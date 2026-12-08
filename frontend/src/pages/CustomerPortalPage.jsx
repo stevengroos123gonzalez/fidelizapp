@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
-  Gift, Wallet, RefreshCw, Smartphone, Copy, Check, Share, PlusSquare, X, Sparkles, Search,
+  Gift, Wallet, RefreshCw, Smartphone, Copy, Check, Share, PlusSquare, X, Sparkles, Search, Lock,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 
@@ -10,12 +10,12 @@ export default function CustomerPortalPage() {
   const { slug, qrToken } = useParams();
   const navigate = useNavigate();
 
-  // Alta por comercio (/c/:slug)
+  // Alta / Acceso por comercio (/c/:slug)
   const [bizInfo, setBizInfo] = useState(null);
   const [contact, setContact] = useState('');
   const [fullName, setFullName] = useState('');
-  const [needsName, setNeedsName] = useState(false);
-  const [otpSent, setOtpSent] = useState(false);
+  const [pin, setPin] = useState('');
+  const [step, setStep] = useState('IDENTIFY'); // 'IDENTIFY' | 'REGISTER' | 'PIN' | 'OTP'
   const [otpCode, setOtpCode] = useState('');
   const [devOtp, setDevOtp] = useState('');
 
@@ -48,9 +48,15 @@ export default function CustomerPortalPage() {
 
   useEffect(() => {
     if (slug) {
+      // Si este dispositivo ya vinculó una tarjeta de este comercio, abrir directo
+      const savedToken = localStorage.getItem(`wallet_slug_${slug}`);
+      if (savedToken) {
+        navigate(`/wallet/${savedToken}`, { replace: true });
+        return;
+      }
       apiRequest(`/api/public/businesses/${slug}`).then(setBizInfo).catch((e) => setError(e.message));
     }
-  }, [slug]);
+  }, [slug, navigate]);
 
   const loadCard = (token) => {
     setRefreshing(true);
@@ -58,6 +64,9 @@ export default function CustomerPortalPage() {
       .then((data) => {
         setCardData(data);
         localStorage.setItem('last_wallet_token', token);
+        if (data?.business?.slug) {
+          localStorage.setItem(`wallet_slug_${data.business.slug}`, token);
+        }
       })
       .catch((e) => setError(e.message))
       .finally(() => setRefreshing(false));
@@ -96,16 +105,22 @@ export default function CustomerPortalPage() {
         method: 'POST',
         body: JSON.stringify({
           business_slug: slug,
-          full_name: fullName || null,
+          full_name: step === 'REGISTER' ? fullName : null,
           phone: isPhone ? contact : null,
+          pin: isPhone && (step === 'REGISTER' || step === 'PIN') ? pin : null,
           email: !isPhone ? contact : null,
         }),
       });
-      if (res.status === 'NEEDS_NAME') setNeedsName(true);
-      else if (res.status === 'OTP_SENT') {
-        setOtpSent(true);
+      if (res.status === 'NEEDS_REGISTER') {
+        setStep('REGISTER');
+      } else if (res.status === 'NEEDS_PIN') {
+        setStep('PIN');
+      } else if (res.status === 'OTP_SENT') {
+        setStep('OTP');
         if (res.dev_otp) setDevOtp(res.dev_otp);
       } else if (res.status === 'READY') {
+        localStorage.setItem(`wallet_slug_${slug}`, res.qr_token);
+        localStorage.setItem('last_wallet_token', res.qr_token);
         navigate(`/wallet/${res.qr_token}`);
       }
     } catch (err) {
@@ -121,13 +136,15 @@ export default function CustomerPortalPage() {
         method: 'POST',
         body: JSON.stringify({ business_slug: slug, email: contact, code: otpCode }),
       });
+      localStorage.setItem(`wallet_slug_${slug}`, res.qr_token);
+      localStorage.setItem('last_wallet_token', res.qr_token);
       navigate(`/wallet/${res.qr_token}`);
     } catch (err) {
       setError(err.message);
     }
   };
 
-  // Vista 1: Tarjeta Digital estilo Apple Wallet Premium
+  // Vista 1: Tarjeta Digital estilo Apple Wallet
   if (qrToken && cardData) {
     const { card, business: b, customer, rewards, wallet_cards } = cardData;
     const nextReward = rewards.find((r) => r.points_cost > card.points_balance) || rewards[rewards.length - 1];
@@ -138,7 +155,6 @@ export default function CustomerPortalPage() {
     return (
       <div className="min-h-screen bg-[#05070e] text-slate-100 px-4 py-6 flex flex-col items-center">
         <div className="w-full max-w-sm space-y-4">
-          {/* Selector Multi-Comercio si tiene más de 1 tarjeta */}
           {wallet_cards.length > 1 && (
             <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-2.5">
               <div className="text-[11px] text-slate-400 px-1 mb-1.5 flex items-center gap-1.5">
@@ -162,7 +178,7 @@ export default function CustomerPortalPage() {
             </div>
           )}
 
-          {/* PASE DIGITAL ESTILO WALLET */}
+          {/* PASE DIGITAL */}
           <div
             className="relative overflow-hidden rounded-[2rem] shadow-[0_24px_60px_-15px_rgba(0,0,0,0.85)] border border-white/15"
             style={{
@@ -170,21 +186,15 @@ export default function CustomerPortalPage() {
               color: b.card_text_color,
             }}
           >
-            {/* Brillo ambiental superior */}
             <div
               className="pointer-events-none absolute -top-24 -right-24 w-56 h-56 rounded-full opacity-25 blur-3xl"
               style={{ backgroundColor: b.card_accent_color }}
             />
 
-            {/* Cabecera de la tarjeta */}
             <div className="p-6 pb-4 flex items-center justify-between relative z-10">
               <div className="flex items-center gap-3">
                 {b.logo_url ? (
-                  <img
-                    src={b.logo_url}
-                    alt={b.name}
-                    className="w-12 h-12 rounded-2xl object-cover bg-white shadow-md border border-white/20"
-                  />
+                  <img src={b.logo_url} alt={b.name} className="w-12 h-12 rounded-2xl object-cover bg-white shadow-md border border-white/20" />
                 ) : (
                   <div
                     className="w-12 h-12 rounded-2xl flex items-center justify-center font-extrabold text-xl shadow-inner border border-white/15"
@@ -194,9 +204,7 @@ export default function CustomerPortalPage() {
                   </div>
                 )}
                 <div>
-                  <div className="text-[10px] uppercase tracking-[0.2em] opacity-65 font-semibold">
-                    Member Pass
-                  </div>
+                  <div className="text-[10px] uppercase tracking-[0.2em] opacity-65 font-semibold">Member Pass</div>
                   <h1 className="font-bold text-lg leading-tight tracking-tight">{b.name}</h1>
                 </div>
               </div>
@@ -210,15 +218,11 @@ export default function CustomerPortalPage() {
               </button>
             </div>
 
-            {/* Saldo + Titular */}
             <div className="px-6 py-3 flex items-end justify-between relative z-10">
               <div>
                 <div className="text-[11px] uppercase tracking-wider opacity-70">Puntos disponibles</div>
                 <div className="flex items-baseline gap-1.5 mt-0.5">
-                  <span
-                    className="text-5xl font-black tracking-tight leading-none"
-                    style={{ color: b.card_accent_color }}
-                  >
+                  <span className="text-5xl font-black tracking-tight leading-none" style={{ color: b.card_accent_color }}>
                     {card.points_balance}
                   </span>
                   <span className="text-sm font-semibold opacity-80">pts</span>
@@ -231,7 +235,6 @@ export default function CustomerPortalPage() {
               </div>
             </div>
 
-            {/* Barra de progreso al próximo premio */}
             {nextReward && (
               <div className="px-6 pt-2 pb-4 relative z-10">
                 <div className="flex justify-between text-[11px] opacity-80 mb-1.5">
@@ -247,25 +250,20 @@ export default function CustomerPortalPage() {
               </div>
             )}
 
-            {/* Línea punteada tipo ticket con muescas laterales */}
             <div className="relative flex items-center my-1">
               <div className="w-4 h-8 rounded-r-full bg-[#05070e] -ml-0.5" />
               <div className="flex-1 border-t border-dashed border-white/20 mx-2" />
               <div className="w-4 h-8 rounded-l-full bg-[#05070e] -mr-0.5" />
             </div>
 
-            {/* Zona del Código QR compacta */}
             <div className="p-6 pt-3 flex flex-col items-center relative z-10">
               <div className="bg-white p-3.5 rounded-2xl shadow-lg">
                 <QRCodeSVG value={card.qr_token} size={156} level="M" />
               </div>
-              <span className="text-[11px] font-mono tracking-wider opacity-65 mt-2.5">
-                {card.qr_token}
-              </span>
+              <span className="text-[11px] font-mono tracking-wider opacity-65 mt-2.5">{card.qr_token}</span>
             </div>
           </div>
 
-          {/* Botones de acción */}
           <div className="grid grid-cols-5 gap-2">
             {!isStandalone && (
               <button
@@ -285,23 +283,18 @@ export default function CustomerPortalPage() {
             </button>
           </div>
 
-          {/* Catálogo de Beneficios */}
           <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-5 space-y-3">
             <h2 className="text-sm font-semibold flex items-center gap-2">
               <Gift className="w-4 h-4 text-emerald-400" /> Premios del Comercio
             </h2>
-            {rewards.length === 0 && (
-              <p className="text-xs text-slate-400">Este comercio aún no cargó beneficios.</p>
-            )}
+            {rewards.length === 0 && <p className="text-xs text-slate-400">Este comercio aún no cargó beneficios.</p>}
             {rewards.map((r) => {
               const unlocked = card.points_balance >= r.points_cost;
               return (
                 <div
                   key={r.id}
                   className={`p-3.5 rounded-xl border flex items-center justify-between transition ${
-                    unlocked
-                      ? 'border-emerald-500/40 bg-emerald-500/10'
-                      : 'border-slate-800/80 bg-slate-950/60 opacity-75'
+                    unlocked ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-slate-800/80 bg-slate-950/60 opacity-75'
                   }`}
                 >
                   <div>
@@ -324,7 +317,6 @@ export default function CustomerPortalPage() {
           </div>
         </div>
 
-        {/* Guía iOS Safari */}
         {showIosGuide && (
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
             <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
@@ -360,7 +352,6 @@ export default function CustomerPortalPage() {
     );
   }
 
-  // Vista 2: Pantalla de respaldo si alguien abre /mis-tarjetas sin QR
   if (!slug) {
     return (
       <div className="min-h-screen bg-[#05070e] text-slate-100 flex items-center justify-center p-4">
@@ -377,7 +368,6 @@ export default function CustomerPortalPage() {
     );
   }
 
-  // Vista 3: Registro / Ingreso del Cliente en el Comercio (/c/:slug)
   if (!bizInfo) {
     return (
       <div className="min-h-screen bg-[#05070e] text-slate-300 flex items-center justify-center">
@@ -408,36 +398,87 @@ export default function CustomerPortalPage() {
 
         {error && <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">{error}</div>}
 
-        {!otpSent ? (
+        {step !== 'OTP' ? (
           <form onSubmit={handleAccess} className="space-y-3">
             <div>
               <label className="text-xs text-slate-400">{isPhone ? 'Tu número de celular' : 'Tu correo electrónico'}</label>
               <input
                 type={isPhone ? 'tel' : 'email'}
                 required
+                disabled={step === 'PIN' || step === 'REGISTER'}
                 value={contact}
                 onChange={(e) => setContact(e.target.value)}
                 placeholder={isPhone ? '0981123456' : 'tu@correo.com'}
-                className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
+                className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm disabled:opacity-60"
               />
             </div>
 
-            {needsName && (
+            {step === 'REGISTER' && (
+              <>
+                <div>
+                  <label className="text-xs text-slate-400">Es tu primera vez — ¿Cómo te llamas?</label>
+                  <input
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Tu nombre completo"
+                    className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+                {isPhone && (
+                  <div>
+                    <label className="text-xs text-slate-400 flex items-center gap-1">
+                      <Lock className="w-3 h-3 text-emerald-400" /> Crea un PIN de 4 números para proteger tus puntos
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      pattern="\d{4}"
+                      maxLength={4}
+                      required
+                      value={pin}
+                      onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Ej. 2580"
+                      className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.5em]"
+                    />
+                  </div>
+                )}
+              </>
+            )}
+
+            {step === 'PIN' && (
               <div>
-                <label className="text-xs text-slate-400">Es tu primera vez — ¿Cómo te llamas?</label>
+                <label className="text-xs text-slate-400 flex items-center gap-1">
+                  <Lock className="w-3 h-3 text-emerald-400" /> Ingresa tu PIN de seguridad (4 dígitos)
+                </label>
                 <input
+                  type="password"
+                  inputMode="numeric"
+                  pattern="\d{4}"
+                  maxLength={4}
                   required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Tu nombre"
-                  className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
+                  autoFocus
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="••••"
+                  className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.5em]"
                 />
               </div>
             )}
 
             <button type="submit" className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-sm cursor-pointer">
-              {needsName ? 'Crear mi Tarjeta' : 'Ver o Crear mi Tarjeta'}
+              {step === 'REGISTER' ? 'Crear mi Tarjeta Protegida' : step === 'PIN' ? 'Desbloquear mi Tarjeta' : 'Continuar'}
             </button>
+
+            {step !== 'IDENTIFY' && (
+              <button
+                type="button"
+                onClick={() => { setStep('IDENTIFY'); setPin(''); setError(''); }}
+                className="w-full text-xs text-slate-400 hover:text-slate-200 py-1 cursor-pointer"
+              >
+                Usar otro número
+              </button>
+            )}
           </form>
         ) : (
           <form onSubmit={handleVerifyOtp} className="space-y-3">
