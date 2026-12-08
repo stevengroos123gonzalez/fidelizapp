@@ -1,14 +1,13 @@
 {
-  "name": "Mi Billetera de Puntos",
+  "name": "Mis Tarjetas de Puntos",
   "short_name": "Mis Puntos",
-  "start_url": "/",
   "display": "standalone",
   "background_color": "#060911",
   "theme_color": "#060911",
   "icons": [
     {
-      "src": "/vite.svg",
-      "sizes": "192x192",
+      "src": "/favicon.svg",
+      "sizes": "any",
       "type": "image/svg+xml"
     }
   ]

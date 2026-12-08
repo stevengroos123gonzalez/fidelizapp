@@ -8,10 +8,18 @@ import CustomerPortalPage from './pages/CustomerPortalPage';
 
 function ProtectedRoute({ allowedRoles, children }) {
   const { user, loading } = useAuth();
-  if (loading) return <div className="min-h-screen bg-slate-950 text-slate-400 flex items-center justify-center">Cargando...</div>;
+  if (loading) return <div className="min-h-screen bg-[#060911] text-slate-400 flex items-center justify-center">Cargando...</div>;
   if (!user) return <Navigate to="/login" replace />;
   if (!allowedRoles.includes(user.role)) return <Navigate to="/login" replace />;
   return children;
+}
+
+function RootRedirect() {
+  const lastToken = localStorage.getItem('last_wallet_token');
+  if (lastToken) {
+    return <Navigate to={`/wallet/${lastToken}`} replace />;
+  }
+  return <Navigate to="/mis-tarjetas" replace />;
 }
 
 export default function App() {
@@ -19,6 +27,7 @@ export default function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
+          <Route path="/" element={<RootRedirect />} />
           <Route path="/login" element={<LoginPage />} />
           <Route
             path="/admin"
@@ -45,9 +54,10 @@ export default function App() {
             }
           />
           {/* Rutas públicas del cliente final */}
+          <Route path="/mis-tarjetas" element={<CustomerPortalPage />} />
           <Route path="/c/:slug" element={<CustomerPortalPage />} />
           <Route path="/wallet/:qrToken" element={<CustomerPortalPage />} />
-          <Route path="*" element={<Navigate to="/login" replace />} />
+          <Route path="*" element={<RootRedirect />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>

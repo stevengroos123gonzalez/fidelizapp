@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import {
-  Gift, Wallet, RefreshCw, Smartphone, Copy, Check, Share, PlusSquare, X,
+  Gift, Wallet, RefreshCw, Smartphone, Copy, Check, Share, PlusSquare, X, Sparkles, Search,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 
@@ -10,7 +10,7 @@ export default function CustomerPortalPage() {
   const { slug, qrToken } = useParams();
   const navigate = useNavigate();
 
-  // Estados para alta por comercio (/c/:slug)
+  // Alta por comercio (/c/:slug)
   const [bizInfo, setBizInfo] = useState(null);
   const [contact, setContact] = useState('');
   const [fullName, setFullName] = useState('');
@@ -19,11 +19,12 @@ export default function CustomerPortalPage() {
   const [otpCode, setOtpCode] = useState('');
   const [devOtp, setDevOtp] = useState('');
 
-  // Estados para tarjeta activa (/wallet/:qrToken)
+  // Tarjeta activa (/wallet/:qrToken)
   const [cardData, setCardData] = useState(null);
   const [error, setError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
 
-  // Estados PWA / Guardar en teléfono
+  // PWA / Guardar en teléfono
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showIosGuide, setShowIosGuide] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -51,11 +52,19 @@ export default function CustomerPortalPage() {
     }
   }, [slug]);
 
+  const loadCard = (token) => {
+    setRefreshing(true);
+    apiRequest(`/api/public/cards/${token}`)
+      .then((data) => {
+        setCardData(data);
+        localStorage.setItem('last_wallet_token', token);
+      })
+      .catch((e) => setError(e.message))
+      .finally(() => setRefreshing(false));
+  };
+
   useEffect(() => {
-    if (qrToken) {
-      localStorage.setItem('last_wallet_token', qrToken);
-      apiRequest(`/api/public/cards/${qrToken}`).then(setCardData).catch((e) => setError(e.message));
-    }
+    if (qrToken) loadCard(qrToken);
   }, [qrToken]);
 
   const handleSaveToPhone = async () => {
@@ -69,7 +78,6 @@ export default function CustomerPortalPage() {
       setShowIosGuide(true);
       return;
     }
-    // Fallback para navegadores de escritorio o Android sin prompt activo
     handleCopyLink();
   };
 
@@ -93,9 +101,8 @@ export default function CustomerPortalPage() {
           email: !isPhone ? contact : null,
         }),
       });
-      if (res.status === 'NEEDS_NAME') {
-        setNeedsName(true);
-      } else if (res.status === 'OTP_SENT') {
+      if (res.status === 'NEEDS_NAME') setNeedsName(true);
+      else if (res.status === 'OTP_SENT') {
         setOtpSent(true);
         if (res.dev_otp) setDevOtp(res.dev_otp);
       } else if (res.status === 'READY') {
@@ -120,86 +127,153 @@ export default function CustomerPortalPage() {
     }
   };
 
-  // Vista 1: Tarjeta Digital y Billetera Multi-Comercio
+  // Vista 1: Tarjeta Digital estilo Apple Wallet Premium
   if (qrToken && cardData) {
     const { card, business: b, customer, rewards, wallet_cards } = cardData;
+    const nextReward = rewards.find((r) => r.points_cost > card.points_balance) || rewards[rewards.length - 1];
+    const progressPct = nextReward
+      ? Math.min(100, Math.round((card.points_balance / nextReward.points_cost) * 100))
+      : 100;
+
     return (
-      <div className="min-h-screen bg-[#060911] text-slate-100 p-4 flex flex-col items-center">
-        <div className="w-full max-w-sm space-y-4 my-3">
-          {/* Selector de Billetera si el cliente tiene tarjetas en varios comercios */}
+      <div className="min-h-screen bg-[#05070e] text-slate-100 px-4 py-6 flex flex-col items-center">
+        <div className="w-full max-w-sm space-y-4">
+          {/* Selector Multi-Comercio si tiene más de 1 tarjeta */}
           {wallet_cards.length > 1 && (
-            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3">
-              <div className="text-[11px] text-slate-400 mb-2 flex items-center gap-1.5">
-                <Wallet className="w-3.5 h-3.5 text-emerald-400" /> Tus tarjetas ({wallet_cards.length} comercios)
+            <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-2.5">
+              <div className="text-[11px] text-slate-400 px-1 mb-1.5 flex items-center gap-1.5">
+                <Wallet className="w-3.5 h-3.5 text-emerald-400" /> Mis tarjetas ({wallet_cards.length})
               </div>
-              <div className="flex gap-2 overflow-x-auto pb-1">
+              <div className="flex gap-1.5 overflow-x-auto pb-0.5">
                 {wallet_cards.map((wc) => (
                   <button
                     key={wc.qr_token}
                     onClick={() => navigate(`/wallet/${wc.qr_token}`)}
                     className={`px-3 py-1.5 rounded-xl text-xs whitespace-nowrap border cursor-pointer transition ${
                       wc.qr_token === card.qr_token
-                        ? 'border-emerald-500 bg-emerald-500/10 font-semibold text-white'
-                        : 'border-slate-800 bg-slate-950 text-slate-400'
+                        ? 'border-emerald-500/60 bg-emerald-500/15 font-semibold text-white'
+                        : 'border-slate-800 bg-slate-950/70 text-slate-400'
                     }`}
                   >
-                    {wc.business_name} ({wc.points_balance})
+                    {wc.business_name} · {wc.points_balance} pts
                   </button>
                 ))}
               </div>
             </div>
           )}
 
-          {/* Tarjeta Digital estilo Wallet */}
+          {/* PASE DIGITAL ESTILO WALLET */}
           <div
-            className="rounded-3xl p-6 shadow-2xl border border-white/10 transition-colors"
-            style={{ backgroundColor: b.card_bg_color, color: b.card_text_color }}
+            className="relative overflow-hidden rounded-[2rem] shadow-[0_24px_60px_-15px_rgba(0,0,0,0.85)] border border-white/15"
+            style={{
+              background: `linear-gradient(145deg, ${b.card_bg_color} 0%, #090d16 140%)`,
+              color: b.card_text_color,
+            }}
           >
-            <div className="flex items-center justify-between mb-6">
+            {/* Brillo ambiental superior */}
+            <div
+              className="pointer-events-none absolute -top-24 -right-24 w-56 h-56 rounded-full opacity-25 blur-3xl"
+              style={{ backgroundColor: b.card_accent_color }}
+            />
+
+            {/* Cabecera de la tarjeta */}
+            <div className="p-6 pb-4 flex items-center justify-between relative z-10">
               <div className="flex items-center gap-3">
                 {b.logo_url ? (
-                  <img src={b.logo_url} alt={b.name} className="w-11 h-11 rounded-full object-cover bg-white" />
+                  <img
+                    src={b.logo_url}
+                    alt={b.name}
+                    className="w-12 h-12 rounded-2xl object-cover bg-white shadow-md border border-white/20"
+                  />
                 ) : (
-                  <div className="w-11 h-11 rounded-full bg-white/15 flex items-center justify-center font-bold text-lg">
+                  <div
+                    className="w-12 h-12 rounded-2xl flex items-center justify-center font-extrabold text-xl shadow-inner border border-white/15"
+                    style={{ backgroundColor: 'rgba(255,255,255,0.12)' }}
+                  >
                     {b.name[0]}
                   </div>
                 )}
                 <div>
-                  <div className="font-bold text-base leading-tight">{b.name}</div>
-                  <div className="text-xs opacity-75">{customer.full_name}</div>
+                  <div className="text-[10px] uppercase tracking-[0.2em] opacity-65 font-semibold">
+                    Member Pass
+                  </div>
+                  <h1 className="font-bold text-lg leading-tight tracking-tight">{b.name}</h1>
                 </div>
               </div>
+
               <button
-                onClick={() => apiRequest(`/api/public/cards/${qrToken}`).then(setCardData)}
-                className="p-2 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
-                title="Actualizar saldo"
+                onClick={() => loadCard(qrToken)}
+                aria-label="Actualizar puntos"
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer transition"
               >
-                <RefreshCw className="w-4 h-4" />
+                <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
               </button>
             </div>
 
-            <div className="mb-6">
-              <div className="text-xs uppercase tracking-wider opacity-75">Puntos acumulados</div>
-              <div className="text-5xl font-extrabold tracking-tight" style={{ color: b.card_accent_color }}>
-                {card.points_balance}
+            {/* Saldo + Titular */}
+            <div className="px-6 py-3 flex items-end justify-between relative z-10">
+              <div>
+                <div className="text-[11px] uppercase tracking-wider opacity-70">Puntos disponibles</div>
+                <div className="flex items-baseline gap-1.5 mt-0.5">
+                  <span
+                    className="text-5xl font-black tracking-tight leading-none"
+                    style={{ color: b.card_accent_color }}
+                  >
+                    {card.points_balance}
+                  </span>
+                  <span className="text-sm font-semibold opacity-80">pts</span>
+                </div>
+              </div>
+
+              <div className="text-right">
+                <div className="text-[10px] uppercase tracking-wider opacity-60">Titular</div>
+                <div className="text-sm font-semibold truncate max-w-[140px]">{customer.full_name}</div>
               </div>
             </div>
 
-            <div className="bg-white p-4 rounded-2xl flex flex-col items-center">
-              <QRCodeSVG value={card.qr_token} size={170} />
-              <span className="text-[11px] text-slate-500 font-mono mt-2">{card.qr_token}</span>
+            {/* Barra de progreso al próximo premio */}
+            {nextReward && (
+              <div className="px-6 pt-2 pb-4 relative z-10">
+                <div className="flex justify-between text-[11px] opacity-80 mb-1.5">
+                  <span>Próximo: <b>{nextReward.title}</b></span>
+                  <span>{card.points_balance}/{nextReward.points_cost} pts</span>
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-black/30 overflow-hidden">
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{ width: `${progressPct}%`, backgroundColor: b.card_accent_color }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Línea punteada tipo ticket con muescas laterales */}
+            <div className="relative flex items-center my-1">
+              <div className="w-4 h-8 rounded-r-full bg-[#05070e] -ml-0.5" />
+              <div className="flex-1 border-t border-dashed border-white/20 mx-2" />
+              <div className="w-4 h-8 rounded-l-full bg-[#05070e] -mr-0.5" />
+            </div>
+
+            {/* Zona del Código QR compacta */}
+            <div className="p-6 pt-3 flex flex-col items-center relative z-10">
+              <div className="bg-white p-3.5 rounded-2xl shadow-lg">
+                <QRCodeSVG value={card.qr_token} size={156} level="M" />
+              </div>
+              <span className="text-[11px] font-mono tracking-wider opacity-65 mt-2.5">
+                {card.qr_token}
+              </span>
             </div>
           </div>
 
-          {/* Acciones rápidas: Guardar en teléfono + Copiar enlace */}
+          {/* Botones de acción */}
           <div className="grid grid-cols-5 gap-2">
             {!isStandalone && (
               <button
                 onClick={handleSaveToPhone}
-                className="col-span-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-3 px-4 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/10 cursor-pointer transition"
+                className="col-span-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-3 px-4 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/15 cursor-pointer transition"
               >
                 <Smartphone className="w-4 h-4 shrink-0" />
-                Guardar tarjeta en mi teléfono
+                Guardar en inicio
               </button>
             )}
             <button
@@ -207,31 +281,38 @@ export default function CustomerPortalPage() {
               className={`${isStandalone ? 'col-span-5' : 'col-span-2'} bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 font-medium py-3 px-3 rounded-2xl text-xs flex items-center justify-center gap-1.5 cursor-pointer transition`}
             >
               {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-              {copied ? 'Enlace copiado' : 'Copiar enlace'}
+              {copied ? 'Copiado' : 'Copiar link'}
             </button>
           </div>
 
-          {/* Catálogo de Beneficios del Comercio */}
-          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-3">
+          {/* Catálogo de Beneficios */}
+          <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-5 space-y-3">
             <h2 className="text-sm font-semibold flex items-center gap-2">
-              <Gift className="w-4 h-4 text-emerald-400" /> Beneficios Disponibles
+              <Gift className="w-4 h-4 text-emerald-400" /> Premios del Comercio
             </h2>
-            {rewards.length === 0 && <p className="text-xs text-slate-400">Este comercio aún no cargó premios.</p>}
+            {rewards.length === 0 && (
+              <p className="text-xs text-slate-400">Este comercio aún no cargó beneficios.</p>
+            )}
             {rewards.map((r) => {
               const unlocked = card.points_balance >= r.points_cost;
               return (
                 <div
                   key={r.id}
-                  className={`p-3 rounded-xl border flex items-center justify-between ${
-                    unlocked ? 'border-emerald-500/40 bg-emerald-500/5' : 'border-slate-800 bg-slate-950/60 opacity-75'
+                  className={`p-3.5 rounded-xl border flex items-center justify-between transition ${
+                    unlocked
+                      ? 'border-emerald-500/40 bg-emerald-500/10'
+                      : 'border-slate-800/80 bg-slate-950/60 opacity-75'
                   }`}
                 >
                   <div>
-                    <div className="text-sm font-medium">{r.title}</div>
-                    {r.description && <div className="text-xs text-slate-400">{r.description}</div>}
+                    <div className="text-sm font-semibold flex items-center gap-1.5">
+                      {r.title}
+                      {unlocked && <Sparkles className="w-3.5 h-3.5 text-emerald-400" />}
+                    </div>
+                    {r.description && <div className="text-xs text-slate-400 mt-0.5">{r.description}</div>}
                   </div>
                   <span
-                    className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                    className={`text-xs font-bold px-2.5 py-1 rounded-full shrink-0 ${
                       unlocked ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
                     }`}
                   >
@@ -243,9 +324,9 @@ export default function CustomerPortalPage() {
           </div>
         </div>
 
-        {/* Modal Guía de Instalación para iPhone (Safari) */}
+        {/* Guía iOS Safari */}
         {showIosGuide && (
-          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
             <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-base">Guardar en tu iPhone</h3>
@@ -254,23 +335,23 @@ export default function CustomerPortalPage() {
                 </button>
               </div>
               <p className="text-xs text-slate-300">
-                Agrega tu tarjeta a la pantalla de inicio para abrirla con un toque como una app:
+                Crea un acceso directo en tu pantalla de inicio para abrir tu tarjeta al instante:
               </p>
               <ol className="space-y-3 text-xs text-slate-200 bg-slate-950 border border-slate-800 rounded-2xl p-4">
                 <li className="flex items-center gap-3">
                   <span className="w-6 h-6 rounded-full bg-emerald-500/15 text-emerald-400 font-bold flex items-center justify-center shrink-0">1</span>
-                  <span>Toca el botón <strong className="inline-flex items-center gap-1 text-sky-400"><Share className="w-3.5 h-3.5" /> Compartir</strong> en la barra inferior de Safari.</span>
+                  <span>Toca el botón <strong className="inline-flex items-center gap-1 text-sky-400"><Share className="w-3.5 h-3.5" /> Compartir</strong> abajo en Safari.</span>
                 </li>
                 <li className="flex items-center gap-3">
                   <span className="w-6 h-6 rounded-full bg-emerald-500/15 text-emerald-400 font-bold flex items-center justify-center shrink-0">2</span>
-                  <span>Desliza y selecciona <strong className="inline-flex items-center gap-1 text-white"><PlusSquare className="w-3.5 h-3.5" /> Agregar a inicio</strong>.</span>
+                  <span>Selecciona <strong className="inline-flex items-center gap-1 text-white"><PlusSquare className="w-3.5 h-3.5" /> Agregar a inicio</strong>.</span>
                 </li>
               </ol>
               <button
                 onClick={() => setShowIosGuide(false)}
                 className="w-full bg-emerald-500 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
               >
-                Entendido
+                Listo
               </button>
             </div>
           </div>
@@ -279,10 +360,27 @@ export default function CustomerPortalPage() {
     );
   }
 
-  // Vista 2: Registro / Ingreso del Cliente en el Comercio
+  // Vista 2: Pantalla de respaldo si alguien abre /mis-tarjetas sin QR
+  if (!slug) {
+    return (
+      <div className="min-h-screen bg-[#05070e] text-slate-100 flex items-center justify-center p-4">
+        <div className="w-full max-w-sm bg-slate-900/90 border border-slate-800 rounded-3xl p-7 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 text-emerald-400 flex items-center justify-center mx-auto">
+            <Search className="w-6 h-6" />
+          </div>
+          <h1 className="text-lg font-bold">Billetera de Puntos</h1>
+          <p className="text-xs text-slate-400">
+            Escanea el código QR en el mostrador de tu comercio favorito para abrir o crear tu tarjeta digital.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Vista 3: Registro / Ingreso del Cliente en el Comercio (/c/:slug)
   if (!bizInfo) {
     return (
-      <div className="min-h-screen bg-[#060911] text-slate-300 flex items-center justify-center">
+      <div className="min-h-screen bg-[#05070e] text-slate-300 flex items-center justify-center">
         {error || 'Cargando tarjeta...'}
       </div>
     );
@@ -291,14 +389,14 @@ export default function CustomerPortalPage() {
   const isPhone = bizInfo.business.verification_mode === 'phone';
 
   return (
-    <div className="min-h-screen bg-[#060911] text-slate-100 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-[#05070e] text-slate-100 flex items-center justify-center p-4">
       <div className="w-full max-w-sm bg-slate-900/90 border border-slate-800 rounded-3xl p-7 space-y-5 shadow-2xl">
         <div className="text-center space-y-2">
           {bizInfo.business.logo_url ? (
-            <img src={bizInfo.business.logo_url} alt={bizInfo.business.name} className="w-16 h-16 rounded-full mx-auto object-cover bg-white" />
+            <img src={bizInfo.business.logo_url} alt={bizInfo.business.name} className="w-16 h-16 rounded-2xl mx-auto object-cover bg-white" />
           ) : (
             <div
-              className="w-16 h-16 rounded-full mx-auto flex items-center justify-center font-bold text-2xl"
+              className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center font-bold text-2xl"
               style={{ backgroundColor: bizInfo.business.card_bg_color, color: bizInfo.business.card_text_color }}
             >
               {bizInfo.business.name[0]}
