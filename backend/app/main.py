@@ -110,7 +110,9 @@ class BusinessSettingsUpdate(BaseModel):
     card_bg_color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
     card_text_color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
     card_accent_color: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
-    earn_mode: str = Field(pattern=r"^(amount|visit)$")
+    program_type: str = Field(pattern=r"^(points|stamps)$")
+    stamps_goal: int = Field(ge=2, le=30)
+    earn_mode: str = Field(pattern=r"^(amount|visit|manual)$")
     points_per_unit: int = Field(ge=1)
     amount_step: float = Field(gt=0)
     verification_mode: str = Field(pattern=r"^(phone|email_otp)$")
@@ -147,6 +149,7 @@ class ScanTransactionRequest(BaseModel):
     qr_token: str
     tx_type: str = Field(pattern=r"^(earn|redeem)$")
     purchase_amount: float | None = None
+    quantity: int | None = None  # Cantidad de sellos o puntos manuales desde caja
     reward_id: str | None = None
     note: str | None = None
 
@@ -703,17 +706,24 @@ def pos_process_transaction(
     biz = db.query(Business).filter(Business.id == staff.business_id).first()
 
     if payload.tx_type == "earn":
-        if biz.earn_mode == "visit":
-            earned = biz.points_per_unit
-        else:
+        if biz.earn_mode == "amount":
             if not payload.purchase_amount or payload.purchase_amount <= 0:
                 raise HTTPException(status_code=400, detail="Ingresa un monto de compra válido")
             steps = math.floor(Decimal(str(payload.purchase_amount)) / biz.amount_step)
             earned = int(steps) * biz.points_per_unit
             if earned <= 0:
-                raise HTTPException(status_code=400, detail=f"El monto mínimo para sumar puntos es {biz.amount_step}")
+                raise HTTPException(status_code=400, detail=f"El monto mínimo para sumar es {biz.amount_step}")
+        elif biz.earn_mode == "manual":
+            if not payload.quantity or payload.quantity < 1:
+                raise HTTPException(status_code=400, detail="Ingresa una cantidad válida")
+            earned = int(payload.quantity)
+        else:
+            # Modo 'visit': usa la cantidad elegida en caja (ej. 1, 2, 3 sellos) o el valor por defecto del local
+            multiplier = payload.quantity if (payload.quantity and payload.quantity >= 1) else 1
+            earned = biz.points_per_unit * multiplier
 
         card.points_balance += earned
+        unit_label = "sellos" if biz.program_type == "stamps" else "puntos"
         tx = PointTransaction(
             business_id=biz.id,
             card_id=card.id,
@@ -721,12 +731,12 @@ def pos_process_transaction(
             tx_type="earn",
             purchase_amount=payload.purchase_amount,
             points=earned,
-            note=payload.note,
+            note=payload.note or f"Acreditación (+{earned} {unit_label})",
         )
         db.add(tx)
-        log_audit(db, request, "POINTS_EARNED", actor=staff, target_type="card", target_id=card.id, metadata={"points": earned})
+        log_audit(db, request, "POINTS_EARNED", actor=staff, target_type="card", target_id=card.id, metadata={"amount": earned, "unit": unit_label})
         db.commit()
-        return {"new_balance": card.points_balance, "delta": earned}
+        return {"new_balance": card.points_balance, "delta": earned, "unit_label": unit_label}
 
     reward = db.query(Reward).filter(
         Reward.id == payload.reward_id,

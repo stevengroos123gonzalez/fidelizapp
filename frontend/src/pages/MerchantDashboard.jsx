@@ -42,6 +42,8 @@ export default function MerchantDashboard() {
         card_bg_color: business.card_bg_color,
         card_text_color: business.card_text_color,
         card_accent_color: business.card_accent_color,
+        program_type: business.program_type || 'points',
+        stamps_goal: business.stamps_goal || 10,
         earn_mode: business.earn_mode,
         points_per_unit: business.points_per_unit,
         amount_step: Number(business.amount_step),
@@ -214,11 +216,15 @@ export default function MerchantDashboard() {
                 <div className="text-3xl font-bold mt-1">{overview.total_cards}</div>
               </div>
               <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-                <div className="text-xs text-slate-400">Puntos entregados</div>
+                <div className="text-xs text-slate-400">
+                  {form.program_type === 'stamps' ? 'Sellos entregados' : 'Puntos entregados'}
+                </div>
                 <div className="text-3xl font-bold text-emerald-400 mt-1">+{overview.total_earned}</div>
               </div>
               <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5">
-                <div className="text-xs text-slate-400">Puntos canjeados</div>
+                <div className="text-xs text-slate-400">
+                  {form.program_type === 'stamps' ? 'Sellos canjeados' : 'Puntos canjeados'}
+                </div>
                 <div className="text-3xl font-bold text-indigo-400 mt-1">{overview.total_redeemed}</div>
               </div>
             </div>
@@ -233,10 +239,13 @@ export default function MerchantDashboard() {
                     <div key={tx.id} className="py-3 flex items-center justify-between text-sm">
                       <div>
                         <span className="font-medium">{tx.customer_name}</span>
-                        <span className="text-xs text-slate-400 block">{tx.note || (tx.tx_type === 'earn' ? 'Compra registrada' : 'Canje de premio')}</span>
+                        <span className="text-xs text-slate-400 block">
+                          {tx.note || (tx.tx_type === 'earn' ? 'Acreditación registrada' : 'Canje de premio')}
+                        </span>
                       </div>
                       <span className={`font-bold ${tx.tx_type === 'earn' ? 'text-emerald-400' : 'text-indigo-400'}`}>
-                        {tx.tx_type === 'earn' ? `+${tx.points}` : `-${tx.points}`} pts
+                        {tx.tx_type === 'earn' ? `+${tx.points}` : `-${tx.points}`}{' '}
+                        {form.program_type === 'stamps' ? 'sellos' : 'pts'}
                       </span>
                     </div>
                   ))}
@@ -294,7 +303,7 @@ export default function MerchantDashboard() {
                   <input type="color" value={form.card_text_color} onChange={(e) => setForm({ ...form, card_text_color: e.target.value })} className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 p-1 cursor-pointer" />
                 </div>
                 <div>
-                  <label className="text-xs text-slate-400 block mb-1">Puntos</label>
+                  <label className="text-xs text-slate-400 block mb-1">Acento</label>
                   <input type="color" value={form.card_accent_color} onChange={(e) => setForm({ ...form, card_accent_color: e.target.value })} className="w-full h-10 rounded-xl bg-slate-950 border border-slate-800 p-1 cursor-pointer" />
                 </div>
               </div>
@@ -308,56 +317,113 @@ export default function MerchantDashboard() {
 
               <hr className="border-slate-800" />
 
-              {/* Reglas de puntos */}
+              {/* Selector Principal: ¿Puntos o Sellos? */}
               <div>
-                <h2 className="text-sm font-semibold mb-3">¿Cómo suman puntos tus clientes?</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                <h2 className="text-sm font-semibold mb-3">1. Tipo de Tarjeta de Fidelidad</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => setForm({ ...form, earn_mode: 'visit' })}
-                    className={`p-3.5 rounded-xl border text-left cursor-pointer ${
-                      form.earn_mode === 'visit' ? 'border-emerald-500 bg-emerald-500/10' : 'border-slate-800 bg-slate-950'
+                    onClick={() => setForm({ ...form, program_type: 'stamps', earn_mode: 'visit' })}
+                    className={`p-4 rounded-xl border text-left cursor-pointer transition ${
+                      form.program_type === 'stamps' ? 'border-emerald-500 bg-emerald-500/10' : 'border-slate-800 bg-slate-950'
                     }`}
                   >
-                    <div className="font-semibold text-sm">Por Visita / Compra</div>
-                    <div className="text-xs text-slate-400 mt-0.5">Ideal para cafeterías, barberías o lavaderos</div>
+                    <div className="font-semibold text-sm">Tarjeta de Sellos (Cuponera)</div>
+                    <div className="text-xs text-slate-400 mt-1">Ej. Junta 10 sellos y gana el 11° gratis. Ideal para cafés, barberías y comidas rápidas.</div>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setForm({ ...form, earn_mode: 'amount' })}
-                    className={`p-3.5 rounded-xl border text-left cursor-pointer ${
-                      form.earn_mode === 'amount' ? 'border-emerald-500 bg-emerald-500/10' : 'border-slate-800 bg-slate-950'
+                    onClick={() => setForm({ ...form, program_type: 'points', earn_mode: 'amount' })}
+                    className={`p-4 rounded-xl border text-left cursor-pointer transition ${
+                      form.program_type === 'points' ? 'border-emerald-500 bg-emerald-500/10' : 'border-slate-800 bg-slate-950'
                     }`}
                   >
-                    <div className="font-semibold text-sm">Por Monto Gastado</div>
-                    <div className="text-xs text-slate-400 mt-0.5">Ideal para restaurantes, tiendas o minimarkets</div>
+                    <div className="font-semibold text-sm">Acumulación de Puntos</div>
+                    <div className="text-xs text-slate-400 mt-1">Ej. 1 punto cada Gs. 10.000 para canjear por premios escalonados.</div>
                   </button>
                 </div>
+              </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs text-slate-400">Puntos otorgados</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={form.points_per_unit}
-                      onChange={(e) => setForm({ ...form, points_per_unit: Number(e.target.value) })}
-                      className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
-                    />
-                  </div>
-                  {form.earn_mode === 'amount' && (
+              {/* Configuración específica según Puntos o Sellos */}
+              <div className="bg-slate-950/70 border border-slate-800/80 rounded-2xl p-4 space-y-4">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  2. Reglas de {form.program_type === 'stamps' ? 'Sellos' : 'Puntos'}
+                </h3>
+
+                {form.program_type === 'stamps' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="text-xs text-slate-400">Por cada cuánto consumo (Gs.)</label>
+                      <label className="text-xs text-slate-400">Cantidad de sellos para llenar la tarjeta</label>
+                      <input
+                        type="number"
+                        min={2}
+                        max={30}
+                        value={form.stamps_goal}
+                        onChange={(e) => setForm({ ...form, stamps_goal: Number(e.target.value) })}
+                        className="w-full mt-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs text-slate-400">Sellos base por visita</label>
                       <input
                         type="number"
                         min={1}
-                        value={form.amount_step}
-                        onChange={(e) => setForm({ ...form, amount_step: Number(e.target.value) })}
-                        className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
+                        value={form.points_per_unit}
+                        onChange={(e) => setForm({ ...form, points_per_unit: Number(e.target.value) })}
+                        className="w-full mt-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
                       />
                     </div>
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {[
+                        { id: 'amount', title: 'Por Monto', desc: 'Calcula según el ticket' },
+                        { id: 'visit', title: 'Fijo por Visita', desc: 'Mismos pts por compra' },
+                        { id: 'manual', title: 'Manual en Caja', desc: 'El cajero escribe los pts' },
+                      ].map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setForm({ ...form, earn_mode: m.id })}
+                          className={`p-3 rounded-xl border text-left cursor-pointer ${
+                            form.earn_mode === m.id ? 'border-emerald-500 bg-emerald-500/10' : 'border-slate-800 bg-slate-900'
+                          }`}
+                        >
+                          <div className="font-semibold text-xs">{m.title}</div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">{m.desc}</div>
+                        </button>
+                      ))}
+                    </div>
+
+                    {form.earn_mode !== 'manual' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-xs text-slate-400">Puntos a otorgar</label>
+                          <input
+                            type="number"
+                            min={1}
+                            value={form.points_per_unit}
+                            onChange={(e) => setForm({ ...form, points_per_unit: Number(e.target.value) })}
+                            className="w-full mt-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
+                          />
+                        </div>
+                        {form.earn_mode === 'amount' && (
+                          <div>
+                            <label className="text-xs text-slate-400">Por cada cuánto consumo (Gs.)</label>
+                            <input
+                              type="number"
+                              min={1}
+                              value={form.amount_step}
+                              onChange={(e) => setForm({ ...form, amount_step: Number(e.target.value) })}
+                              className="w-full mt-1 bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
 
               <div>
@@ -367,7 +433,7 @@ export default function MerchantDashboard() {
                   onChange={(e) => setForm({ ...form, verification_mode: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
                 >
-                  <option value="phone">Teléfono celular (registro rápido en 5 segundos)</option>
+                  <option value="phone">Teléfono celular + PIN de 4 dígitos</option>
                   <option value="email_otp">Correo electrónico + Código de verificación OTP</option>
                 </select>
               </div>
@@ -400,12 +466,39 @@ export default function MerchantDashboard() {
                     <span className="text-[9px] uppercase tracking-widest opacity-70">PASS</span>
                   </div>
 
-                  <div className="mb-5">
-                    <div className="text-[11px] opacity-75">Tus puntos</div>
-                    <div className="text-4xl font-extrabold" style={{ color: form.card_accent_color }}>
-                      120 <span className="text-sm font-normal opacity-80">pts</span>
+                  {form.program_type === 'stamps' ? (
+                    <div className="mb-5">
+                      <div className="flex justify-between text-[11px] opacity-80 mb-2">
+                        <span>Sellos acumulados</span>
+                        <span className="font-bold">4 / {form.stamps_goal}</span>
+                      </div>
+                      <div className="grid grid-cols-5 gap-2">
+                        {Array.from({ length: Math.min(form.stamps_goal, 15) }).map((_, i) => {
+                          const filled = i < 4;
+                          return (
+                            <div
+                              key={i}
+                              className="aspect-square rounded-full flex items-center justify-center text-xs font-bold border transition"
+                              style={{
+                                backgroundColor: filled ? form.card_accent_color : 'rgba(255,255,255,0.08)',
+                                borderColor: filled ? form.card_accent_color : 'rgba(255,255,255,0.2)',
+                                color: filled ? '#05070e' : 'inherit',
+                              }}
+                            >
+                              {filled ? '✓' : i + 1}
+                            </div>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="mb-5">
+                      <div className="text-[11px] opacity-75">Tus puntos</div>
+                      <div className="text-4xl font-extrabold" style={{ color: form.card_accent_color }}>
+                        120 <span className="text-sm font-normal opacity-80">pts</span>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="bg-white p-3 rounded-xl flex flex-col items-center">
                     <QRCodeSVG value="preview-pass" size={120} />
@@ -422,7 +515,9 @@ export default function MerchantDashboard() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <form onSubmit={handleAddReward} className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 space-y-3 h-fit">
               <h2 className="font-semibold text-base">Agregar Beneficio</h2>
-              <p className="text-xs text-slate-400">Define qué premios pueden canjear tus clientes según sus puntos.</p>
+              <p className="text-xs text-slate-400">
+                Define qué premios pueden canjear tus clientes según sus {form.program_type === 'stamps' ? 'sellos' : 'puntos'}.
+              </p>
               <input
                 required
                 placeholder="Ej. Café Americano Gratis"
@@ -437,7 +532,9 @@ export default function MerchantDashboard() {
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
               />
               <div>
-                <label className="text-xs text-slate-400">Costo en puntos</label>
+                <label className="text-xs text-slate-400">
+                  {form.program_type === 'stamps' ? 'Sellos requeridos' : 'Costo en puntos'}
+                </label>
                 <input
                   type="number"
                   required
@@ -464,7 +561,7 @@ export default function MerchantDashboard() {
                     <div className="flex items-center gap-2">
                       <span className="font-semibold">{r.title}</span>
                       <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-semibold">
-                        {r.points_cost} pts
+                        {r.points_cost} {form.program_type === 'stamps' ? 'sellos' : 'pts'}
                       </span>
                     </div>
                     {r.description && <p className="text-xs text-slate-400 mt-0.5">{r.description}</p>}

@@ -144,9 +144,13 @@ export default function CustomerPortalPage() {
     }
   };
 
-  // Vista 1: Tarjeta Digital estilo Apple Wallet
+  // Vista 1: Tarjeta Digital estilo Apple Wallet (Puntos o Sellos)
   if (qrToken && cardData) {
     const { card, business: b, customer, rewards, wallet_cards } = cardData;
+    const isStamps = b.program_type === 'stamps';
+    const unitLabel = isStamps ? 'sellos' : 'pts';
+    const stampsGoal = b.stamps_goal || 10;
+
     const nextReward = rewards.find((r) => r.points_cost > card.points_balance) || rewards[rewards.length - 1];
     const progressPct = nextReward
       ? Math.min(100, Math.round((card.points_balance / nextReward.points_cost) * 100))
@@ -171,7 +175,7 @@ export default function CustomerPortalPage() {
                         : 'border-slate-800 bg-slate-950/70 text-slate-400'
                     }`}
                   >
-                    {wc.business_name} · {wc.points_balance} pts
+                    {wc.business_name} · {wc.points_balance}
                   </button>
                 ))}
               </div>
@@ -204,50 +208,94 @@ export default function CustomerPortalPage() {
                   </div>
                 )}
                 <div>
-                  <div className="text-[10px] uppercase tracking-[0.2em] opacity-65 font-semibold">Member Pass</div>
+                  <div className="text-[10px] uppercase tracking-[0.2em] opacity-65 font-semibold">
+                    {isStamps ? 'Stamp Pass' : 'Member Pass'}
+                  </div>
                   <h1 className="font-bold text-lg leading-tight tracking-tight">{b.name}</h1>
                 </div>
               </div>
 
               <button
                 onClick={() => loadCard(qrToken)}
-                aria-label="Actualizar puntos"
+                aria-label="Actualizar saldo"
                 className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer transition"
               >
                 <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
               </button>
             </div>
 
-            <div className="px-6 py-3 flex items-end justify-between relative z-10">
-              <div>
-                <div className="text-[11px] uppercase tracking-wider opacity-70">Puntos disponibles</div>
-                <div className="flex items-baseline gap-1.5 mt-0.5">
-                  <span className="text-5xl font-black tracking-tight leading-none" style={{ color: b.card_accent_color }}>
-                    {card.points_balance}
-                  </span>
-                  <span className="text-sm font-semibold opacity-80">pts</span>
+            {isStamps ? (
+              <div className="px-6 py-3 relative z-10 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-[11px] uppercase tracking-wider opacity-70">Tus sellos</div>
+                    <div className="text-2xl font-extrabold" style={{ color: b.card_accent_color }}>
+                      {card.points_balance}{' '}
+                      <span className="text-xs font-normal opacity-80">de {stampsGoal} sellos</span>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] uppercase tracking-wider opacity-60">Titular</div>
+                    <div className="text-sm font-semibold truncate max-w-[140px]">{customer.full_name}</div>
+                  </div>
                 </div>
-              </div>
 
-              <div className="text-right">
-                <div className="text-[10px] uppercase tracking-wider opacity-60">Titular</div>
-                <div className="text-sm font-semibold truncate max-w-[140px]">{customer.full_name}</div>
+                {/* Cuponera visual de sellos */}
+                <div className="grid grid-cols-5 gap-2 pt-1 pb-2">
+                  {Array.from({ length: stampsGoal }).map((_, idx) => {
+                    const currentCycleStamps = card.points_balance % stampsGoal;
+                    const isCompletedFull = card.points_balance > 0 && currentCycleStamps === 0;
+                    const filled = isCompletedFull || idx < currentCycleStamps;
+                    return (
+                      <div
+                        key={idx}
+                        className="aspect-square rounded-full flex items-center justify-center text-xs font-extrabold border transition-all"
+                        style={{
+                          backgroundColor: filled ? b.card_accent_color : 'rgba(255,255,255,0.08)',
+                          borderColor: filled ? b.card_accent_color : 'rgba(255,255,255,0.22)',
+                          color: filled ? '#05070e' : 'inherit',
+                        }}
+                      >
+                        {filled ? '✓' : idx + 1}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            ) : (
+              <>
+                <div className="px-6 py-3 flex items-end justify-between relative z-10">
+                  <div>
+                    <div className="text-[11px] uppercase tracking-wider opacity-70">Puntos disponibles</div>
+                    <div className="flex items-baseline gap-1.5 mt-0.5">
+                      <span className="text-5xl font-black tracking-tight leading-none" style={{ color: b.card_accent_color }}>
+                        {card.points_balance}
+                      </span>
+                      <span className="text-sm font-semibold opacity-80">pts</span>
+                    </div>
+                  </div>
 
-            {nextReward && (
-              <div className="px-6 pt-2 pb-4 relative z-10">
-                <div className="flex justify-between text-[11px] opacity-80 mb-1.5">
-                  <span>Próximo: <b>{nextReward.title}</b></span>
-                  <span>{card.points_balance}/{nextReward.points_cost} pts</span>
+                  <div className="text-right">
+                    <div className="text-[10px] uppercase tracking-wider opacity-60">Titular</div>
+                    <div className="text-sm font-semibold truncate max-w-[140px]">{customer.full_name}</div>
+                  </div>
                 </div>
-                <div className="h-1.5 w-full rounded-full bg-black/30 overflow-hidden">
-                  <div
-                    className="h-full rounded-full transition-all duration-500"
-                    style={{ width: `${progressPct}%`, backgroundColor: b.card_accent_color }}
-                  />
-                </div>
-              </div>
+
+                {nextReward && (
+                  <div className="px-6 pt-2 pb-4 relative z-10">
+                    <div className="flex justify-between text-[11px] opacity-80 mb-1.5">
+                      <span>Próximo: <b>{nextReward.title}</b></span>
+                      <span>{card.points_balance}/{nextReward.points_cost} pts</span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-black/30 overflow-hidden">
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{ width: `${progressPct}%`, backgroundColor: b.card_accent_color }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </>
             )}
 
             <div className="relative flex items-center my-1">
@@ -309,7 +357,7 @@ export default function CustomerPortalPage() {
                       unlocked ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'
                     }`}
                   >
-                    {r.points_cost} pts
+                    {r.points_cost} {unitLabel}
                   </span>
                 </div>
               );
@@ -393,7 +441,7 @@ export default function CustomerPortalPage() {
             </div>
           )}
           <h1 className="text-xl font-bold">{bizInfo.business.name}</h1>
-          <p className="text-xs text-slate-400">Activa tu tarjeta de puntos sin descargar ninguna app</p>
+          <p className="text-xs text-slate-400">Activa tu tarjeta sin descargar ninguna app</p>
         </div>
 
         {error && <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">{error}</div>}
@@ -428,7 +476,7 @@ export default function CustomerPortalPage() {
                 {isPhone && (
                   <div>
                     <label className="text-xs text-slate-400 flex items-center gap-1">
-                      <Lock className="w-3 h-3 text-emerald-400" /> Crea un PIN de 4 números para proteger tus puntos
+                      <Lock className="w-3 h-3 text-emerald-400" /> Crea un PIN de 4 números para proteger tu tarjeta
                     </label>
                     <input
                       type="password"

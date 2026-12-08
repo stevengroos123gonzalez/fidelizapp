@@ -23,6 +23,7 @@ export default function PosScannerPage() {
   const [manualToken, setManualToken] = useState('');
   const [scannedData, setScannedData] = useState(null);
   const [amount, setAmount] = useState('');
+  const [quantity, setQuantity] = useState(1);
   const [selectedReward, setSelectedReward] = useState('');
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -39,6 +40,7 @@ export default function PosScannerPage() {
       const data = await apiRequest(`/api/pos/lookup/${clean}`);
       setScannedData(data);
       setManualToken(clean);
+      setQuantity(1);
     } catch (err) {
       setError(err.message);
       setScannedData(null);
@@ -52,7 +54,6 @@ export default function PosScannerPage() {
       const devices = await Html5Qrcode.getCameras();
       setCameras(devices);
       if (devices.length > 0) {
-        // Priorizar cámara trasera en móvil o la primera disponible en PC
         const preferred =
           devices.find((d) => /back|rear|trasera|environment/i.test(d.label)) || devices[0];
         setSelectedCameraId((prev) => prev || preferred.id);
@@ -104,7 +105,6 @@ export default function PosScannerPage() {
           },
           (decodedText) => {
             const now = Date.now();
-            // Evitar lecturas repetidas del mismo QR en menos de 3 segundos
             if (
               decodedText === lastScannedRef.current.token &&
               now - lastScannedRef.current.time < 3000
@@ -125,7 +125,6 @@ export default function PosScannerPage() {
     [lookupCard, stopCamera]
   );
 
-  // Arrancar automáticamente cuando se detecta la primera cámara y limpiar al salir
   useEffect(() => {
     if (selectedCameraId) {
       startCamera(selectedCameraId);
@@ -149,17 +148,21 @@ export default function PosScannerPage() {
   const handleEarn = async (e) => {
     e.preventDefault();
     setError('');
+    const mode = scannedData.business.earn_mode;
     try {
       const res = await apiRequest('/api/pos/transactions', {
         method: 'POST',
         body: JSON.stringify({
           qr_token: scannedData.card.qr_token,
           tx_type: 'earn',
-          purchase_amount: scannedData.business.earn_mode === 'amount' ? Number(amount) : null,
+          purchase_amount: mode === 'amount' ? Number(amount) : null,
+          quantity: mode !== 'amount' ? Number(quantity) : null,
         }),
       });
-      setFeedback(`+${res.delta} puntos acreditados. Nuevo saldo: ${res.new_balance} pts.`);
+      const label = res.unit_label || (scannedData.business.program_type === 'stamps' ? 'sellos' : 'pts');
+      setFeedback(`+${res.delta} ${label} acreditados. Nuevo saldo: ${res.new_balance} ${label}.`);
       setAmount('');
+      setQuantity(1);
       lookupCard(scannedData.card.qr_token);
     } catch (err) {
       setError(err.message);
@@ -169,6 +172,7 @@ export default function PosScannerPage() {
   const handleRedeem = async () => {
     if (!selectedReward) return;
     setError('');
+    const unitShort = scannedData.business.program_type === 'stamps' ? 'sellos' : 'pts';
     try {
       const res = await apiRequest('/api/pos/transactions', {
         method: 'POST',
@@ -178,7 +182,7 @@ export default function PosScannerPage() {
           reward_id: selectedReward,
         }),
       });
-      setFeedback(`Canje exitoso: ${res.reward_title}. Nuevo saldo: ${res.new_balance} pts.`);
+      setFeedback(`Canje exitoso: ${res.reward_title}. Nuevo saldo: ${res.new_balance} ${unitShort}.`);
       setSelectedReward('');
       lookupCard(scannedData.card.qr_token);
     } catch (err) {
@@ -190,11 +194,15 @@ export default function PosScannerPage() {
     setScannedData(null);
     setManualToken('');
     setAmount('');
+    setQuantity(1);
     setSelectedReward('');
     setFeedback('');
     setError('');
     lastScannedRef.current = { token: '', time: 0 };
   };
+
+  const isStamps = scannedData?.business?.program_type === 'stamps';
+  const unitShort = isStamps ? 'sellos' : 'pts';
 
   return (
     <div className="min-h-screen bg-[#060911] text-slate-100 p-4 md:p-6">
@@ -336,35 +344,80 @@ export default function PosScannerPage() {
               </div>
               <div className="text-right">
                 <div className="text-[11px] text-slate-400">Saldo actual</div>
-                <div className="text-2xl font-bold text-emerald-400">{scannedData.card.points_balance} pts</div>
+                <div className="text-2xl font-bold text-emerald-400">
+                  {scannedData.card.points_balance}{' '}
+                  {isStamps ? `/ ${scannedData.business.stamps_goal} sellos` : 'pts'}
+                </div>
               </div>
             </div>
 
-            {/* Sumar Puntos */}
+            {/* Sumar Puntos o Sellos */}
             <form onSubmit={handleEarn} className="space-y-3">
-              <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">Acreditar Puntos</div>
-              {scannedData.business.earn_mode === 'amount' && (
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  placeholder={`Monto de compra (1 pt cada ${scannedData.business.amount_step})`}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
-                />
-              )}
-              <button
-                type="submit"
-                className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <PlusCircle className="w-4 h-4" />
-                {scannedData.business.earn_mode === 'visit'
-                  ? `Sumar +${scannedData.business.points_per_unit} punto(s) por visita`
-                  : previewPoints > 0
-                    ? `Acreditar +${previewPoints} punto(s)`
-                    : 'Calcular y Sumar Puntos'}
-              </button>
+              {(() => {
+                const unitLabel = isStamps ? 'sello(s)' : 'punto(s)';
+                const mode = scannedData.business.earn_mode;
+                const totalToGive =
+                  mode === 'amount'
+                    ? previewPoints
+                    : mode === 'manual'
+                      ? Number(quantity)
+                      : scannedData.business.points_per_unit * Number(quantity);
+
+                return (
+                  <>
+                    <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      Acreditar {isStamps ? 'Sellos' : 'Puntos'}
+                    </div>
+
+                    {mode === 'amount' ? (
+                      <input
+                        type="number"
+                        required
+                        min={1}
+                        value={amount}
+                        onChange={(e) => setAmount(e.target.value)}
+                        placeholder={`Monto de compra (1 pt cada ${scannedData.business.amount_step})`}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
+                      />
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              onClick={() => setQuantity(n)}
+                              className={`flex-1 py-2 rounded-xl text-xs font-bold border cursor-pointer transition ${
+                                Number(quantity) === n
+                                  ? 'border-emerald-500 bg-emerald-500/15 text-emerald-300'
+                                  : 'border-slate-800 bg-slate-950 text-slate-400'
+                              }`}
+                            >
+                              {isStamps ? `+${n}` : `${n}x`}
+                            </button>
+                          ))}
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            value={quantity}
+                            onChange={(e) => setQuantity(Math.max(1, Number(e.target.value)))}
+                            className="w-16 bg-slate-950 border border-slate-800 rounded-xl px-2 py-2 text-center text-xs font-bold"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <PlusCircle className="w-4 h-4" />
+                      {totalToGive > 0 ? `Sumar +${totalToGive} ${unitLabel}` : `Calcular y Sumar ${unitLabel}`}
+                    </button>
+                  </>
+                );
+              })()}
             </form>
 
             {/* Canjear Beneficio */}
@@ -382,8 +435,8 @@ export default function PosScannerPage() {
                     value={r.id}
                     disabled={scannedData.card.points_balance < r.points_cost}
                   >
-                    {r.title} ({r.points_cost} pts){' '}
-                    {scannedData.card.points_balance < r.points_cost ? '— Puntos insuficientes' : ''}
+                    {r.title} ({r.points_cost} {unitShort}){' '}
+                    {scannedData.card.points_balance < r.points_cost ? `— ${isStamps ? 'Sellos' : 'Puntos'} insuficientes` : ''}
                   </option>
                 ))}
               </select>

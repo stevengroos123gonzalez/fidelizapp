@@ -12,10 +12,12 @@ class Business(Base):
     card_bg_color = Column(String, default="#111827")
     card_text_color = Column(String, default="#FFFFFF")
     card_accent_color = Column(String, default="#10B981")
-    earn_mode = Column(String, default="visit")  # 'amount' | 'visit'
+    program_type = Column(String, default="points")  # 'points' | 'stamps'
+    stamps_goal = Column(Integer, default=10)
+    earn_mode = Column(String, default="visit")      # 'amount' | 'visit' | 'manual'
     points_per_unit = Column(Integer, default=1)
     amount_step = Column(Numeric(12, 2), default=10000)
-    verification_mode = Column(String, default="phone")  # 'phone' | 'email_otp'
+    verification_mode = Column(String, default="phone")
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
