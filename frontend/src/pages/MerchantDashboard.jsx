@@ -6,7 +6,7 @@ import {
   AlertTriangle, CheckCircle2, Copy, ExternalLink, Sparkles, Power,
   Search, ChevronDown, X, Download, ChevronLeft, ChevronRight, ArrowUpRight,
   ArrowDownLeft, Phone, UserCheck, Plus, Pencil, Trash2, Award, Loader2,
-  Shield, UserPlus, KeyRound,
+  Shield, UserPlus, KeyRound, Bell, Send, RotateCcw,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -20,6 +20,27 @@ const COLOR_PRESETS = [
   { name: 'Blanco Minimalista', bg: '#F8FAFC', text: '#0F172A', accent: '#059669' },
   { name: 'Borgoña & Dorado', bg: '#3B0D1D', text: '#FFF1F2', accent: '#FBBF24' },
 ];
+
+const PUSH_SEGMENTS = {
+  all: {
+    id: 'all',
+    label: 'Todos los suscritos',
+    desc: 'Envía a todos los clientes del comercio que activaron notificaciones.',
+    badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25',
+  },
+  ready_to_redeem: {
+    id: 'ready_to_redeem',
+    label: 'Listos para canjear',
+    desc: 'Clientes que ya tienen saldo suficiente para reclamar al menos un premio.',
+    badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/25',
+  },
+  inactive_30d: {
+    id: 'inactive_30d',
+    label: 'Sin visitas (+30 días)',
+    desc: 'Clientes suscritos que no registran movimientos en el último mes.',
+    badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/25',
+  },
+};
 
 // Definición de roles predefinidos y sus permisos
 const STAFF_ROLES = {
@@ -36,15 +57,15 @@ const STAFF_ROLES = {
     label: 'Supervisor de Turno',
     shortLabel: 'Supervisor',
     badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/25',
-    description: 'Opera en caja, consulta movimientos/clientes, gestiona beneficios y descarga el QR.',
-    permissions: ['Escáner de Caja', 'Resumen y Clientes', 'Gestión de Beneficios', 'QR de Mostrador'],
+    description: 'Opera en caja, consulta movimientos/clientes, gestiona beneficios, envía notificaciones y descarga el QR.',
+    permissions: ['Escáner de Caja', 'Resumen y Clientes', 'Beneficios y Notificaciones', 'QR de Mostrador'],
   },
   store_manager: {
     id: 'store_manager',
     label: 'Administrador de Local',
     shortLabel: 'Admin Local',
     badgeClass: 'bg-purple-500/15 text-purple-300 border-purple-500/25',
-    description: 'Control total del comercio: diseño de tarjeta, reglas, premios, caja y equipo.',
+    description: 'Control total del comercio: diseño de tarjeta, reglas, premios, notificaciones, caja y equipo.',
     permissions: ['Acceso total al comercio', 'Diseño y Reglas', 'Gestión de Equipo'],
   },
 };
@@ -453,6 +474,7 @@ export default function MerchantDashboard() {
   const [error, setError] = useState('');
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const toastTimerRef = useRef(null);
+  const notifComposerRef = useRef(null);
 
   const canManageAll = ['merchant_owner', 'store_manager'].includes(user?.role);
 
@@ -472,10 +494,32 @@ export default function MerchantDashboard() {
   const [deletingReward, setDeletingReward] = useState(false);
   const [togglingRewardId, setTogglingRewardId] = useState(null);
 
+  // Estados de Notificaciones Push (Envío, Segmentación, Historial y Reenvío/Reutilización)
+  const [notifStats, setNotifStats] = useState({
+    subscribed_customers: 0,
+    subscribed_devices: 0,
+    ready_devices: 0,
+    inactive_devices: 0,
+    vapid_configured: true,
+  });
+  const [notifForm, setNotifForm] = useState({
+    title: '',
+    body: '',
+    target_type: 'all',
+  });
+  const [confirmSendNotifOpen, setConfirmSendNotifOpen] = useState(false);
+  const [sendingNotif, setSendingNotif] = useState(false);
+  const [resendTarget, setResendTarget] = useState(null);
+  const [resendingId, setResendingId] = useState(null);
+  const [notifSearch, setNotifSearch] = useState('');
+  const [notifPage, setNotifPage] = useState(1);
+  const [notifData, setNotifData] = useState({ items: [], total: 0, page: 1, total_pages: 1 });
+  const [loadingNotifs, setLoadingNotifs] = useState(false);
+
   // Estados de Equipo / Roles (CRUD + Select2 + Paginado + Estados de carga)
   const [staffSelectFilter, setStaffSelectFilter] = useState('');
-  const [staffRoleFilter, setStaffRoleFilter] = useState('all'); // 'all' | 'store_manager' | 'supervisor' | 'cashier'
-  const [staffStatusFilter, setStaffStatusFilter] = useState('all'); // 'all' | 'active' | 'inactive'
+  const [staffRoleFilter, setStaffRoleFilter] = useState('all');
+  const [staffStatusFilter, setStaffStatusFilter] = useState('all');
   const [staffPage, setStaffPage] = useState(1);
   const [staffPageSize, setStaffPageSize] = useState(6);
 
@@ -546,6 +590,36 @@ export default function MerchantDashboard() {
       }
     }
   }, [business, canManageAll]);
+
+  // Cargar estadísticas e historial de notificaciones
+  const loadNotificationStats = useCallback(() => {
+    if (!business) return;
+    apiRequest('/api/merchant/notifications/stats')
+      .then(setNotifStats)
+      .catch(console.error);
+  }, [business]);
+
+  const loadNotificationsHistory = useCallback(() => {
+    if (!business || tab !== 'notifications') return;
+    setLoadingNotifs(true);
+    const params = new URLSearchParams({
+      page: String(notifPage),
+      page_size: '6',
+    });
+    if (notifSearch.trim()) params.set('search', notifSearch.trim());
+
+    apiRequest(`/api/merchant/notifications?${params.toString()}`)
+      .then(setNotifData)
+      .catch(console.error)
+      .finally(() => setLoadingNotifs(false));
+  }, [business, tab, notifPage, notifSearch]);
+
+  useEffect(() => {
+    if (tab === 'notifications') {
+      loadNotificationStats();
+      loadNotificationsHistory();
+    }
+  }, [tab, loadNotificationStats, loadNotificationsHistory]);
 
   // Cargar movimientos paginados
   const loadTransactions = useCallback(() => {
@@ -666,6 +740,73 @@ export default function MerchantDashboard() {
     } catch (err) {
       setError(err.message);
     }
+  };
+
+  // --- Envío, Reenvío y Reutilización de Notificaciones Push ---
+  const getDevicesForTarget = (targetType) => {
+    if (targetType === 'ready_to_redeem') return notifStats.ready_devices || 0;
+    if (targetType === 'inactive_30d') return notifStats.inactive_devices || 0;
+    return notifStats.subscribed_devices || 0;
+  };
+
+  const handleRequestSendNotif = (e) => {
+    e.preventDefault();
+    if (sendingNotif) return;
+    setError('');
+    setConfirmSendNotifOpen(true);
+  };
+
+  const handleConfirmSendNotif = async () => {
+    if (sendingNotif) return;
+    setSendingNotif(true);
+    setError('');
+    try {
+      const res = await apiRequest('/api/merchant/notifications', {
+        method: 'POST',
+        body: JSON.stringify(notifForm),
+      });
+      notify(`Notificación enviada a ${res.sent_count} dispositivo(s)`);
+      setNotifForm({ title: '', body: '', target_type: 'all' });
+      setConfirmSendNotifOpen(false);
+      setNotifPage(1);
+      loadNotificationStats();
+      loadNotificationsHistory();
+    } catch (err) {
+      setConfirmSendNotifOpen(false);
+      setError(err.message);
+    } finally {
+      setSendingNotif(false);
+    }
+  };
+
+  const handleConfirmResendNotif = async () => {
+    if (!resendTarget || resendingId) return;
+    setResendingId(resendTarget.id);
+    setError('');
+    try {
+      const res = await apiRequest(`/api/merchant/notifications/${resendTarget.id}/resend`, {
+        method: 'POST',
+      });
+      notify(`Notificación reenviada a ${res.sent_count} dispositivo(s)`);
+      setResendTarget(null);
+      loadNotificationStats();
+      loadNotificationsHistory();
+    } catch (err) {
+      setResendTarget(null);
+      setError(err.message);
+    } finally {
+      setResendingId(null);
+    }
+  };
+
+  const handleReuseNotification = (item) => {
+    setNotifForm({
+      title: item.title,
+      body: item.body,
+      target_type: item.target_type || 'all',
+    });
+    notify('Plantilla cargada en el formulario para editar o enviar');
+    notifComposerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   // --- CRUD Beneficios ---
@@ -870,6 +1011,7 @@ export default function MerchantDashboard() {
   };
 
   const formatDateTime = (iso) => {
+    if (!iso) return '—';
     try {
       return new Intl.DateTimeFormat('es-PY', {
         day: '2-digit',
@@ -887,6 +1029,7 @@ export default function MerchantDashboard() {
     { id: 'overview', label: 'Resumen', icon: LayoutDashboard, roles: ['merchant_owner', 'store_manager', 'supervisor'] },
     { id: 'brand', label: 'Diseño y Reglas', icon: Palette, roles: ['merchant_owner', 'store_manager'] },
     { id: 'rewards', label: 'Beneficios', icon: Gift, roles: ['merchant_owner', 'store_manager', 'supervisor'] },
+    { id: 'notifications', label: 'Notificaciones', icon: Bell, roles: ['merchant_owner', 'store_manager', 'supervisor'] },
     { id: 'cashiers', label: 'Equipo y Roles', icon: Users, roles: ['merchant_owner', 'store_manager'] },
     { id: 'qr', label: 'QR de Mostrador', icon: QrCode, roles: ['merchant_owner', 'store_manager', 'supervisor'] },
   ];
@@ -971,8 +1114,11 @@ export default function MerchantDashboard() {
       {/* Área principal */}
       <main className="flex-1 p-6 md:p-8 max-w-6xl">
         {error && (
-          <div className="mb-5 p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
-            {error}
+          <div className="mb-5 p-3.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-300 text-xs flex items-center justify-between">
+            <span>{error}</span>
+            <button type="button" onClick={() => setError('')} className="text-red-400 hover:text-white cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -1683,7 +1829,311 @@ export default function MerchantDashboard() {
           );
         })()}
 
-        {/* TAB 4: EQUIPO Y ROLES REDISEÑADO */}
+        {/* TAB 4: NOTIFICACIONES PUSH (Envío, Historial y Reutilización) */}
+        {tab === 'notifications' && (
+          <div className="space-y-6">
+            <div>
+              <h1 className="text-xl font-bold">Notificaciones Push</h1>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Envía promociones, recordatorios o avisos directos a los clientes que activaron notificaciones en su tarjeta
+              </p>
+            </div>
+
+            {!notifStats.vapid_configured && (
+              <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-center gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>
+                  El servidor aún no tiene configuradas las claves <strong>VAPID_PUBLIC_KEY</strong> y{' '}
+                  <strong>VAPID_PRIVATE_KEY</strong>. Configúralas en Render para habilitar el envío.
+                </span>
+              </div>
+            )}
+
+            {/* KPIs de Audiencia Push */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+                <div className="text-[11px] text-slate-400">Clientes suscritos</div>
+                <div className="text-2xl sm:text-3xl font-extrabold text-emerald-400 mt-1">
+                  {notifStats.subscribed_customers}
+                </div>
+              </div>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+                <div className="text-[11px] text-slate-400">Dispositivos activos</div>
+                <div className="text-2xl sm:text-3xl font-extrabold text-slate-100 mt-1">
+                  {notifStats.subscribed_devices}
+                </div>
+              </div>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+                <div className="text-[11px] text-slate-400">Con premio disponible</div>
+                <div className="text-2xl sm:text-3xl font-extrabold text-amber-400 mt-1">
+                  {notifStats.ready_devices}
+                </div>
+              </div>
+              <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-4">
+                <div className="text-[11px] text-slate-400">Sin visitas (+30 días)</div>
+                <div className="text-2xl sm:text-3xl font-extrabold text-sky-400 mt-1">
+                  {notifStats.inactive_devices}
+                </div>
+              </div>
+            </div>
+
+            {/* Compositor + Vista Previa */}
+            <div ref={notifComposerRef} className="grid grid-cols-1 xl:grid-cols-5 gap-6 items-start">
+              <form
+                onSubmit={handleRequestSendNotif}
+                className="xl:col-span-3 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold flex items-center gap-2">
+                    <Send className="w-4 h-4 text-emerald-400" /> Redactar Nueva Notificación
+                  </h2>
+                  {(notifForm.title || notifForm.body) && (
+                    <button
+                      type="button"
+                      onClick={() => setNotifForm({ title: '', body: '', target_type: 'all' })}
+                      className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      Limpiar campos
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-xs text-slate-400 mb-1">
+                    <label>Título de la notificación</label>
+                    <span className="font-mono text-[11px]">{notifForm.title.length}/90</span>
+                  </div>
+                  <input
+                    required
+                    maxLength={90}
+                    disabled={sendingNotif}
+                    value={notifForm.title}
+                    onChange={(e) => setNotifForm({ ...notifForm, title: e.target.value })}
+                    placeholder="Ej. ¡Doble sello hoy en tu compra!"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500 disabled:opacity-60"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-xs text-slate-400 mb-1">
+                    <label>Mensaje</label>
+                    <span className="font-mono text-[11px]">{notifForm.body.length}/240</span>
+                  </div>
+                  <textarea
+                    required
+                    rows={3}
+                    maxLength={240}
+                    disabled={sendingNotif}
+                    value={notifForm.body}
+                    onChange={(e) => setNotifForm({ ...notifForm, body: e.target.value })}
+                    placeholder="Ej. Visítanos hoy presentando tu tarjeta digital y suma el doble en todas tus compras."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500 disabled:opacity-60"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs text-slate-400 block mb-2">Destinatarios</label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {Object.values(PUSH_SEGMENTS).map((seg) => {
+                      const selected = notifForm.target_type === seg.id;
+                      const count = getDevicesForTarget(seg.id);
+                      return (
+                        <button
+                          key={seg.id}
+                          type="button"
+                          disabled={sendingNotif}
+                          onClick={() => setNotifForm({ ...notifForm, target_type: seg.id })}
+                          className={`p-3 rounded-xl border text-left cursor-pointer transition ${
+                            selected
+                              ? 'border-emerald-500 bg-emerald-500/10'
+                              : 'border-slate-800 bg-slate-950 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-semibold text-xs text-slate-100">{seg.label}</span>
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-900 text-emerald-400">
+                              {count}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-1 leading-snug">{seg.desc}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={sendingNotif || getDevicesForTarget(notifForm.target_type) === 0}
+                  className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 disabled:cursor-not-allowed text-slate-950 font-semibold py-3 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer transition"
+                >
+                  <Send className="w-4 h-4" />
+                  Enviar a {getDevicesForTarget(notifForm.target_type)} dispositivo(s)
+                </button>
+              </form>
+
+              {/* Vista previa estilo notificación móvil */}
+              <div className="xl:col-span-2 bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
+                <div className="text-xs font-semibold text-slate-300">Vista previa en pantalla bloqueada</div>
+                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-2 shadow-xl">
+                  <div className="flex items-center justify-between text-[11px] text-slate-400">
+                    <div className="flex items-center gap-2">
+                      {form.logo_url ? (
+                        <img src={form.logo_url} alt={business.name} className="w-5 h-5 rounded-md object-cover bg-white" />
+                      ) : (
+                        <div className="w-5 h-5 rounded-md bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold text-[10px]">
+                          {business.name[0]}
+                        </div>
+                      )}
+                      <span className="font-semibold text-slate-200">{business.name}</span>
+                    </div>
+                    <span>ahora</span>
+                  </div>
+                  <div className="font-bold text-sm text-white break-words">
+                    {notifForm.title.trim() || 'Título de tu notificación'}
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed break-words">
+                    {notifForm.body.trim() ||
+                      'Aquí aparecerá el mensaje que recibirán tus clientes en su teléfono.'}
+                  </p>
+                </div>
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Al tocar la notificación en su celular, el cliente abrirá directamente su tarjeta de{' '}
+                  <strong className="text-slate-300">{business.name}</strong>.
+                </p>
+              </div>
+            </div>
+
+            {/* Historial de Notificaciones Enviadas (Reutilizable y Reenviable) */}
+            <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold">Historial de Notificaciones Enviadas</h2>
+                  <p className="text-[11px] text-slate-400">
+                    Reutiliza mensajes anteriores o vuelve a enviarlos con un clic ({notifData.total} registradas)
+                  </p>
+                </div>
+
+                <div className="relative w-full sm:w-72">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={notifSearch}
+                    onChange={(e) => {
+                      setNotifSearch(e.target.value);
+                      setNotifPage(1);
+                    }}
+                    placeholder="Buscar en historial..."
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {loadingNotifs ? (
+                <div className="py-10 text-center text-xs text-slate-400">Cargando historial...</div>
+              ) : notifData.items.length === 0 ? (
+                <div className="py-10 text-center border border-dashed border-slate-800 rounded-2xl space-y-1">
+                  <Bell className="w-7 h-7 text-slate-600 mx-auto" />
+                  <p className="text-xs font-medium text-slate-300">Aún no enviaste notificaciones</p>
+                  <p className="text-[11px] text-slate-500">
+                    Cada campaña que envíes quedará guardada aquí para que puedas reutilizarla cuando quieras.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {notifData.items.map((item) => {
+                    const segInfo = PUSH_SEGMENTS[item.target_type] || PUSH_SEGMENTS.all;
+                    const isResending = resendingId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className="bg-slate-950/80 border border-slate-800 hover:border-slate-700 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition"
+                      >
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-bold text-sm text-slate-100">{item.title}</h3>
+                            <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${segInfo.badgeClass}`}>
+                              {segInfo.label}
+                            </span>
+                            {item.times_sent > 1 && (
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300">
+                                Enviada {item.times_sent}x
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-slate-300 leading-relaxed">{item.body}</p>
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+                            <span>Último envío: {formatDateTime(item.last_sent_at)}</span>
+                            <span>
+                              Entregadas: <strong className="text-emerald-400">{item.sent_count}</strong> /{' '}
+                              {item.recipients_count} disp.
+                            </span>
+                            <span>Por: {item.created_by}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isResending}
+                            onClick={() => handleReuseNotification(item)}
+                            className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs font-medium text-slate-200 flex items-center gap-1.5 cursor-pointer transition"
+                            title="Cargar en el formulario para editar o enviar"
+                          >
+                            <Copy className="w-3.5 h-3.5 text-sky-400" /> Reutilizar
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isResending}
+                            onClick={() => setResendTarget(item)}
+                            className="px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-semibold text-emerald-300 flex items-center gap-1.5 cursor-pointer transition disabled:opacity-50"
+                            title="Volver a enviar esta misma notificación ahora"
+                          >
+                            {isResending ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <RotateCcw className="w-3.5 h-3.5" />
+                            )}
+                            Reenviar
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {notifData.total_pages > 1 && (
+                <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
+                  <span>
+                    Página <strong className="text-slate-200">{notifData.page}</strong> de{' '}
+                    <strong className="text-slate-200">{notifData.total_pages}</strong>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={notifData.page <= 1}
+                      onClick={() => setNotifPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" /> Anterior
+                    </button>
+                    <button
+                      type="button"
+                      disabled={notifData.page >= notifData.total_pages}
+                      onClick={() => setNotifPage((p) => Math.min(notifData.total_pages, p + 1))}
+                      className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-700 disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+                    >
+                      Siguiente <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5: EQUIPO Y ROLES REDISEÑADO */}
         {tab === 'cashiers' && canManageAll && (() => {
           const filteredStaff = cashiers.filter((c) => {
             if (staffSelectFilter && c.id !== staffSelectFilter) return false;
@@ -1967,7 +2417,7 @@ export default function MerchantDashboard() {
           );
         })()}
 
-        {/* TAB 5: QR DE MOSTRADOR */}
+        {/* TAB 6: QR DE MOSTRADOR */}
         {tab === 'qr' && (
           <div className="max-w-md mx-auto bg-slate-900/80 border border-slate-800 rounded-3xl p-8 text-center space-y-5">
             <h2 className="text-lg font-bold">QR de Afiliación para Mostrador</h2>
@@ -1993,6 +2443,97 @@ export default function MerchantDashboard() {
           </div>
         )}
       </main>
+
+      {/* MODAL CONFIRMAR ENVÍO DE NUEVA NOTIFICACIÓN PUSH */}
+      {confirmSendNotifOpen && (
+        <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-3xl p-6 space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold text-slate-100">¿Confirmar envío de notificación?</h3>
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-2 text-xs">
+              <div>
+                <span className="text-slate-400 block">Título:</span>
+                <span className="font-bold text-slate-100">{notifForm.title}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Mensaje:</span>
+                <span className="text-slate-300">{notifForm.body}</span>
+              </div>
+              <div className="flex justify-between pt-1 border-t border-slate-800">
+                <span className="text-slate-400">Alcance estimado:</span>
+                <span className="font-bold text-emerald-400">
+                  {getDevicesForTarget(notifForm.target_type)} dispositivo(s)
+                </span>
+              </div>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={sendingNotif}
+                onClick={() => setConfirmSendNotifOpen(false)}
+                className="flex-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
+              >
+                Revisar
+              </button>
+              <button
+                type="button"
+                disabled={sendingNotif}
+                onClick={handleConfirmSendNotif}
+                className="flex-1 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-70 text-slate-950 font-semibold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {sendingNotif ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Enviando...</span>
+                  </>
+                ) : (
+                  'Sí, enviar ahora'
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL CONFIRMAR REENVÍO DE NOTIFICACIÓN EXISTENTE */}
+      {resendTarget && (
+        <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-3xl p-6 space-y-4 shadow-2xl">
+            <h3 className="text-base font-bold text-slate-100">¿Volver a enviar esta notificación?</h3>
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-1.5 text-xs">
+              <div className="font-bold text-slate-100">{resendTarget.title}</div>
+              <p className="text-slate-300">{resendTarget.body}</p>
+              <div className="text-[11px] text-emerald-400 pt-1">
+                Segmento: {(PUSH_SEGMENTS[resendTarget.target_type] || PUSH_SEGMENTS.all).label}
+              </div>
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                disabled={Boolean(resendingId)}
+                onClick={() => setResendTarget(null)}
+                className="flex-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-200 font-medium py-2.5 rounded-xl text-xs cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(resendingId)}
+                onClick={handleConfirmResendNotif}
+                className="flex-1 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-70 text-slate-950 font-semibold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {resendingId ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Reenviando...</span>
+                  </>
+                ) : (
+                  'Sí, reenviar'
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* MODAL DE CLIENTES AFILIADOS (Paginado + Buscador + Descarga CSV) */}
       {showCustomersModal && (

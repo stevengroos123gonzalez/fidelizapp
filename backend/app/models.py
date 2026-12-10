@@ -3,6 +3,7 @@ from sqlalchemy import Column, String, Integer, Numeric, Boolean, ForeignKey, Da
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from .database import Base
 
+
 class Business(Base):
     __tablename__ = "businesses"
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -21,6 +22,7 @@ class Business(Base):
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
+
 class AppUser(Base):
     __tablename__ = "app_users"
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -34,6 +36,7 @@ class AppUser(Base):
     locked_until = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
+
 class Reward(Base):
     __tablename__ = "rewards"
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -43,6 +46,7 @@ class Reward(Base):
     points_cost = Column(Integer, nullable=False)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
 
 class EndCustomer(Base):
     __tablename__ = "end_customers"
@@ -57,6 +61,7 @@ class EndCustomer(Base):
     otp_expires_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
+
 class LoyaltyCard(Base):
     __tablename__ = "loyalty_cards"
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -65,6 +70,7 @@ class LoyaltyCard(Base):
     qr_token = Column(String, unique=True, nullable=False)
     points_balance = Column(Integer, default=0)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
 
 class PointTransaction(Base):
     __tablename__ = "point_transactions"
@@ -79,6 +85,7 @@ class PointTransaction(Base):
     note = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -89,4 +96,32 @@ class AuditLog(Base):
     target_id = Column(String, nullable=True)
     ip_address = Column(String, nullable=True)
     metadata_json = Column("metadata", JSONB, default=dict)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    customer_id = Column(UUID(as_uuid=True), ForeignKey("end_customers.id", ondelete="CASCADE"), nullable=False)
+    endpoint = Column(String, unique=True, nullable=False)
+    p256dh = Column(String, nullable=False)
+    auth = Column(String, nullable=False)
+    user_agent = Column(String, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class PushCampaign(Base):
+    __tablename__ = "push_campaigns"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    business_id = Column(UUID(as_uuid=True), ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False)
+    created_by = Column(UUID(as_uuid=True), ForeignKey("app_users.id", ondelete="SET NULL"), nullable=True)
+    title = Column(String, nullable=False)
+    body = Column(String, nullable=False)
+    target_type = Column(String, default="all")  # 'all' | 'ready_to_redeem' | 'inactive_30d'
+    recipients_count = Column(Integer, default=0)
+    sent_count = Column(Integer, default=0)
+    failed_count = Column(Integer, default=0)
+    times_sent = Column(Integer, default=1)
+    last_sent_at = Column(DateTime(timezone=True), server_default=func.now())
     created_at = Column(DateTime(timezone=True), server_default=func.now())

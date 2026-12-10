@@ -21,8 +21,21 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
+  Bell,
+  BellRing,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
 
 function detectDeviceGuide(userAgent) {
   const ua = (userAgent || '').toLowerCase();
@@ -135,13 +148,21 @@ export default function CustomerPortalPage() {
   const [rewardFilter, setRewardFilter] = useState('all'); // 'all' | 'available'
   const [rewardSearch, setRewardSearch] = useState('');
 
-  // PWA / Guardar en teléfono
+  // PWA / Guardar en teléfono + Notificaciones Push
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
 
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushPermission, setPushPermission] = useState(
+    typeof Notification !== 'undefined' ? Notification.permission : 'default'
+  );
+  const [subscribingPush, setSubscribingPush] = useState(false);
+  const [pushFeedback, setPushFeedback] = useState('');
+
   const deviceGuide = detectDeviceGuide(window.navigator.userAgent);
+  const isIosDevice = deviceGuide.platform === 'ios';
 
   useEffect(() => {
     const standalone =
@@ -156,6 +177,31 @@ export default function CustomerPortalPage() {
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
     return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
   }, []);
+
+  // Verificar si este navegador ya tiene una suscripción push activa
+  useEffect(() => {
+    if (!qrToken) return;
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+
+    navigator.serviceWorker.ready
+      .then((reg) => reg.pushManager.getSubscription())
+      .then((sub) => {
+        if (sub) {
+          setPushSubscribed(true);
+          const subJson = sub.toJSON();
+          if (subJson?.endpoint && subJson?.keys) {
+            apiRequest(`/api/public/cards/${qrToken}/push-subscribe`, {
+              method: 'POST',
+              body: JSON.stringify({
+                endpoint: subJson.endpoint,
+                keys: subJson.keys,
+              }),
+            }).catch(() => {});
+          }
+        }
+      })
+      .catch(() => {});
+  }, [qrToken]);
 
   useEffect(() => {
     if (slug) {
@@ -197,6 +243,68 @@ export default function CustomerPortalPage() {
       return;
     }
     setShowInstallGuide(true);
+  };
+
+  const handleEnablePush = async () => {
+    if (subscribingPush) return;
+    setPushFeedback('');
+
+    // En iPhone/iPad Safari requiere haber agregado la app a inicio primero
+    if (isIosDevice && !isStandalone && !('PushManager' in window)) {
+      setShowInstallGuide(true);
+      return;
+    }
+
+    if (!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') {
+      setPushFeedback('Tu navegador actual no soporta notificaciones push.');
+      return;
+    }
+
+    setSubscribingPush(true);
+    try {
+      const permission = await Notification.requestPermission();
+      setPushPermission(permission);
+
+      if (permission !== 'granted') {
+        setPushFeedback('Permiso denegado. Habilita las notificaciones en los ajustes de tu navegador.');
+        return;
+      }
+
+      let publicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY || '').trim();
+      if (!publicKey) {
+        const keyRes = await apiRequest('/api/public/push/vapid-public-key');
+        publicKey = (keyRes?.public_key || '').trim();
+      }
+      if (!publicKey) {
+        setPushFeedback('Las notificaciones aún no están configuradas en el servidor.');
+        return;
+      }
+
+      const registration = await navigator.serviceWorker.ready;
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        });
+      }
+
+      const subJson = subscription.toJSON();
+      await apiRequest(`/api/public/cards/${qrToken}/push-subscribe`, {
+        method: 'POST',
+        body: JSON.stringify({
+          endpoint: subJson.endpoint,
+          keys: subJson.keys,
+        }),
+      });
+
+      setPushSubscribed(true);
+      setPushFeedback('¡Listo! Recibirás avisos de tus sellos, puntos y promociones.');
+    } catch (err) {
+      setPushFeedback(err.message || 'No se pudieron activar las notificaciones.');
+    } finally {
+      setSubscribingPush(false);
+    }
   };
 
   const handleCopyLink = () => {
@@ -527,6 +635,7 @@ export default function CustomerPortalPage() {
             </div>
           </div>
 
+          {/* BOTONES DE ACCIÓN RÁPIDA (Guardar en inicio + Copiar link) */}
           <div className="grid grid-cols-5 gap-2">
             {!isStandalone && (
               <button
@@ -546,6 +655,68 @@ export default function CustomerPortalPage() {
               {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
               {copied ? 'Copiado' : 'Copiar link'}
             </button>
+          </div>
+
+          {/* TARJETA DE NOTIFICACIONES PUSH */}
+          <div className="bg-slate-900/90 border border-slate-800/90 rounded-2xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    pushSubscribed
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-sky-500/15 text-sky-400'
+                  }`}
+                >
+                  {pushSubscribed ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-100">
+                    {pushSubscribed ? 'Notificaciones activadas' : 'Avisos de puntos y premios'}
+                  </div>
+                  <div className="text-[11px] text-slate-400 leading-snug">
+                    {pushSubscribed
+                      ? 'Te avisaremos cuando sumes en caja o tengas un premio.'
+                      : isIosDevice && !isStandalone
+                        ? 'En iPhone, primero guarda la tarjeta en inicio para activar avisos.'
+                        : 'Entérate al instante cuando sumes o desbloquees premios.'}
+                  </div>
+                </div>
+              </div>
+
+              {pushSubscribed ? (
+                <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 shrink-0 flex items-center gap-1">
+                  <Check className="w-3 h-3" /> Activo
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={subscribingPush}
+                  onClick={handleEnablePush}
+                  className="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-semibold text-xs flex items-center gap-1.5 shrink-0 cursor-pointer transition"
+                >
+                  {subscribingPush ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Activando...
+                    </>
+                  ) : (
+                    'Activar'
+                  )}
+                </button>
+              )}
+            </div>
+
+            {pushFeedback && (
+              <p
+                className={`text-[11px] rounded-xl px-3 py-2 ${
+                  pushSubscribed || pushPermission === 'granted'
+                    ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20'
+                    : 'bg-amber-500/10 text-amber-300 border border-amber-500/20'
+                }`}
+              >
+                {pushFeedback}
+              </p>
+            )}
           </div>
 
           {/* SECCIÓN DE BENEFICIOS MEJORADA */}

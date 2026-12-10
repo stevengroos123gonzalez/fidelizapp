@@ -1,0 +1,21 @@
+{
+  "name": "FidelizApp — Fidelización Digital",
+  "short_name": "FidelizApp",
+  "description": "Tu tarjeta digital de puntos y sellos sin descargar apps",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#060911",
+  "theme_color": "#060911",
+  "icons": [
+    {
+      "src": "/favicon.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

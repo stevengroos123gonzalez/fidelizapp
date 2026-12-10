@@ -1,5 +1,6 @@
 import os
 import re
+import json
 import math
 import time
 import secrets
@@ -7,13 +8,24 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import httpx
-from fastapi import FastAPI, Depends, HTTPException, Request, UploadFile, File
+from pywebpush import webpush, WebPushException
+from fastapi import FastAPI, Depends, HTTPException, Request, UploadFile, File, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 from sqlalchemy import func as sql_func
 from .database import get_db, SessionLocal
-from .models import Business, AppUser, Reward, EndCustomer, LoyaltyCard, PointTransaction, AuditLog
+from .models import (
+    Business,
+    AppUser,
+    Reward,
+    EndCustomer,
+    LoyaltyCard,
+    PointTransaction,
+    AuditLog,
+    PushSubscription,
+    PushCampaign,
+)
 from .security import (
     hash_password,
     verify_password,
@@ -64,6 +76,79 @@ def validate_strong_password(pwd: str) -> str:
     if not re.search(r"[A-Z]", pwd) or not re.search(r"[a-z]", pwd) or not re.search(r"[0-9]", pwd):
         raise ValueError("Debe incluir al menos una mayúscula, una minúscula y un número")
     return pwd
+
+
+# --- Helper de Envío Web Push (VAPID) ---
+def _dispatch_web_push(
+    db: Session,
+    subscriptions: list[PushSubscription],
+    title: str,
+    body: str,
+    url: str = "/",
+    icon: str | None = None,
+) -> tuple[int, int]:
+    vapid_private = os.getenv("VAPID_PRIVATE_KEY", "").strip()
+    vapid_claims_sub = os.getenv("VAPID_CLAIMS_EMAIL", "mailto:soporte@aegisflowbpm.com").strip()
+    if not vapid_private or not subscriptions:
+        return 0, 0
+
+    payload_json = json.dumps({
+        "title": title,
+        "body": body,
+        "url": url,
+        "icon": icon or "/favicon.png",
+    })
+
+    sent = 0
+    failed = 0
+    stale_ids = []
+
+    for sub in subscriptions:
+        sub_info = {
+            "endpoint": sub.endpoint,
+            "keys": {
+                "p256dh": sub.p256dh,
+                "auth": sub.auth,
+            },
+        }
+        try:
+            webpush(
+                subscription_info=sub_info,
+                data=payload_json,
+                vapid_private_key=vapid_private,
+                vapid_claims={"sub": vapid_claims_sub},
+                ttl=86400,
+            )
+            sent += 1
+        except WebPushException as ex:
+            failed += 1
+            status_code = getattr(ex.response, "status_code", None)
+            if status_code in (404, 410):
+                stale_ids.append(sub.id)
+        except Exception:
+            failed += 1
+
+    if stale_ids:
+        db.query(PushSubscription).filter(PushSubscription.id.in_(stale_ids)).delete(synchronize_session=False)
+        db.commit()
+
+    return sent, failed
+
+
+def _bg_notify_customer_earn(
+    customer_id: str,
+    title: str,
+    body: str,
+    url: str,
+    icon: str | None,
+):
+    db = SessionLocal()
+    try:
+        subs = db.query(PushSubscription).filter(PushSubscription.customer_id == customer_id).all()
+        if subs:
+            _dispatch_web_push(db, subs, title=title, body=body, url=url, icon=icon)
+    finally:
+        db.close()
 
 
 @app.on_event("startup")
@@ -193,6 +278,22 @@ class ScanTransactionRequest(BaseModel):
     quantity: int | None = None  # Cantidad de sellos o puntos manuales desde caja
     reward_id: str | None = None
     note: str | None = None
+
+
+class PushSubscriptionKeys(BaseModel):
+    p256dh: str
+    auth: str
+
+
+class PushSubscribeRequest(BaseModel):
+    endpoint: str
+    keys: PushSubscriptionKeys
+
+
+class PushCampaignCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=90)
+    body: str = Field(min_length=2, max_length=240)
+    target_type: str = Field(default="all", pattern=r"^(all|ready_to_redeem|inactive_30d)$")
 
 
 # --- Auth & Perfil ---
@@ -380,7 +481,6 @@ def get_business_detail_admin(
         for r in rewards_rows
     ]
 
-    # Conteos reales y tope de 500 registros recientes para evitar saturar el navegador
     total_cards_count = db.query(LoyaltyCard).filter(LoyaltyCard.business_id == biz.id).count()
     card_rows = (
         db.query(LoyaltyCard, EndCustomer)
@@ -680,7 +780,7 @@ def list_admin_audit_logs(
     }
 
 
-# --- Comercio: Métricas, Configuración, Logo, Premios y Equipo ---
+# --- Comercio: Métricas, Configuración, Logo, Premios, Equipo y Notificaciones Push ---
 @app.get("/api/merchant/overview")
 def merchant_overview(
     user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
@@ -965,7 +1065,6 @@ def delete_reward(
     if not reward:
         raise HTTPException(status_code=404, detail="Beneficio no encontrado")
 
-    # Desvincular del historial de transacciones para conservar el registro contable (tx.note ya guarda el nombre)
     db.query(PointTransaction).filter(PointTransaction.reward_id == reward.id).update({"reward_id": None})
 
     title_deleted = reward.title
@@ -973,6 +1072,253 @@ def delete_reward(
     log_audit(db, request, "REWARD_DELETED", actor=user, target_type="reward", metadata={"title": title_deleted})
     db.commit()
     return {"status": "deleted", "id": reward_id}
+
+
+# --- Notificaciones Push del Comercio (Envío, Segmentación, Historial y Reenvío) ---
+def _get_target_subscriptions_for_business(
+    db: Session,
+    business_id,
+    target_type: str,
+) -> list[PushSubscription]:
+    base_query = (
+        db.query(PushSubscription)
+        .join(LoyaltyCard, PushSubscription.customer_id == LoyaltyCard.customer_id)
+        .filter(LoyaltyCard.business_id == business_id)
+    )
+
+    if target_type == "ready_to_redeem":
+        min_cost = (
+            db.query(sql_func.min(Reward.points_cost))
+            .filter(Reward.business_id == business_id, Reward.is_active == True)
+            .scalar()
+        )
+        if min_cost is None:
+            return []
+        base_query = base_query.filter(LoyaltyCard.points_balance >= min_cost)
+    elif target_type == "inactive_30d":
+        cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+        recent_card_ids = (
+            db.query(PointTransaction.card_id)
+            .filter(
+                PointTransaction.business_id == business_id,
+                PointTransaction.created_at >= cutoff,
+            )
+            .distinct()
+        )
+        base_query = base_query.filter(~LoyaltyCard.id.in_(recent_card_ids))
+
+    return base_query.distinct().all()
+
+
+@app.get("/api/merchant/notifications/stats")
+def merchant_notifications_stats(
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
+    db: Session = Depends(get_db),
+):
+    all_subs = _get_target_subscriptions_for_business(db, user.business_id, "all")
+    ready_subs = _get_target_subscriptions_for_business(db, user.business_id, "ready_to_redeem")
+    inactive_subs = _get_target_subscriptions_for_business(db, user.business_id, "inactive_30d")
+    subscribed_customers = len({str(s.customer_id) for s in all_subs})
+
+    return {
+        "subscribed_customers": subscribed_customers,
+        "subscribed_devices": len(all_subs),
+        "ready_devices": len(ready_subs),
+        "inactive_devices": len(inactive_subs),
+        "vapid_configured": bool(os.getenv("VAPID_PRIVATE_KEY", "").strip()),
+    }
+
+
+@app.get("/api/merchant/notifications")
+def list_merchant_notifications(
+    page: int = 1,
+    page_size: int = 8,
+    search: str | None = None,
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
+    db: Session = Depends(get_db),
+):
+    page = max(1, page)
+    page_size = min(max(1, page_size), 50)
+
+    query = (
+        db.query(PushCampaign, AppUser)
+        .outerjoin(AppUser, PushCampaign.created_by == AppUser.id)
+        .filter(PushCampaign.business_id == user.business_id)
+    )
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            (PushCampaign.title.ilike(term)) | (PushCampaign.body.ilike(term))
+        )
+
+    total = query.count()
+    total_pages = max(1, math.ceil(total / page_size))
+    rows = (
+        query.order_by(PushCampaign.last_sent_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+        .all()
+    )
+
+    items = [
+        {
+            "id": str(c.id),
+            "title": c.title,
+            "body": c.body,
+            "target_type": c.target_type,
+            "recipients_count": c.recipients_count,
+            "sent_count": c.sent_count,
+            "failed_count": c.failed_count,
+            "times_sent": c.times_sent,
+            "created_by": actor.full_name if actor else "Sistema",
+            "last_sent_at": c.last_sent_at.isoformat() if c.last_sent_at else None,
+            "created_at": c.created_at.isoformat() if c.created_at else None,
+        }
+        for c, actor in rows
+    ]
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
+
+
+@app.post("/api/merchant/notifications")
+def create_and_send_notification(
+    payload: PushCampaignCreate,
+    request: Request,
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
+    db: Session = Depends(get_db),
+):
+    if not os.getenv("VAPID_PRIVATE_KEY", "").strip():
+        raise HTTPException(
+            status_code=503,
+            detail="Falta configurar VAPID_PRIVATE_KEY en el servidor para enviar notificaciones push.",
+        )
+
+    biz = db.query(Business).filter(Business.id == user.business_id).first()
+    subs = _get_target_subscriptions_for_business(db, user.business_id, payload.target_type)
+    if not subs:
+        raise HTTPException(
+            status_code=400,
+            detail="Aún no hay clientes con notificaciones activadas en el segmento elegido.",
+        )
+
+    sent, failed = _dispatch_web_push(
+        db=db,
+        subscriptions=subs,
+        title=payload.title.strip(),
+        body=payload.body.strip(),
+        url=f"/c/{biz.slug}",
+        icon=biz.logo_url,
+    )
+
+    campaign = PushCampaign(
+        business_id=user.business_id,
+        created_by=user.id,
+        title=payload.title.strip(),
+        body=payload.body.strip(),
+        target_type=payload.target_type,
+        recipients_count=len(subs),
+        sent_count=sent,
+        failed_count=failed,
+        times_sent=1,
+    )
+    db.add(campaign)
+    log_audit(
+        db,
+        request,
+        "PUSH_CAMPAIGN_SENT",
+        actor=user,
+        target_type="push_campaign",
+        metadata={"title": campaign.title, "sent": sent, "target": payload.target_type},
+    )
+    db.commit()
+    db.refresh(campaign)
+
+    return {
+        "id": str(campaign.id),
+        "title": campaign.title,
+        "body": campaign.body,
+        "target_type": campaign.target_type,
+        "recipients_count": campaign.recipients_count,
+        "sent_count": campaign.sent_count,
+        "failed_count": campaign.failed_count,
+        "times_sent": campaign.times_sent,
+        "last_sent_at": campaign.last_sent_at.isoformat() if campaign.last_sent_at else None,
+    }
+
+
+@app.post("/api/merchant/notifications/{campaign_id}/resend")
+def resend_merchant_notification(
+    campaign_id: str,
+    request: Request,
+    user: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor")),
+    db: Session = Depends(get_db),
+):
+    if not os.getenv("VAPID_PRIVATE_KEY", "").strip():
+        raise HTTPException(
+            status_code=503,
+            detail="Falta configurar VAPID_PRIVATE_KEY en el servidor para enviar notificaciones push.",
+        )
+
+    campaign = (
+        db.query(PushCampaign)
+        .filter(PushCampaign.id == campaign_id, PushCampaign.business_id == user.business_id)
+        .first()
+    )
+    if not campaign:
+        raise HTTPException(status_code=404, detail="Notificación no encontrada en el historial")
+
+    biz = db.query(Business).filter(Business.id == user.business_id).first()
+    subs = _get_target_subscriptions_for_business(db, user.business_id, campaign.target_type)
+    if not subs:
+        raise HTTPException(
+            status_code=400,
+            detail="No hay dispositivos suscritos activos para volver a enviar esta notificación.",
+        )
+
+    sent, failed = _dispatch_web_push(
+        db=db,
+        subscriptions=subs,
+        title=campaign.title,
+        body=campaign.body,
+        url=f"/c/{biz.slug}",
+        icon=biz.logo_url,
+    )
+
+    campaign.recipients_count = len(subs)
+    campaign.sent_count = sent
+    campaign.failed_count = failed
+    campaign.times_sent = (campaign.times_sent or 1) + 1
+    campaign.last_sent_at = datetime.now(timezone.utc)
+
+    log_audit(
+        db,
+        request,
+        "PUSH_CAMPAIGN_RESENT",
+        actor=user,
+        target_type="push_campaign",
+        target_id=campaign.id,
+        metadata={"title": campaign.title, "sent": sent, "times_sent": campaign.times_sent},
+    )
+    db.commit()
+    db.refresh(campaign)
+
+    return {
+        "id": str(campaign.id),
+        "title": campaign.title,
+        "body": campaign.body,
+        "target_type": campaign.target_type,
+        "recipients_count": campaign.recipients_count,
+        "sent_count": campaign.sent_count,
+        "failed_count": campaign.failed_count,
+        "times_sent": campaign.times_sent,
+        "last_sent_at": campaign.last_sent_at.isoformat() if campaign.last_sent_at else None,
+    }
 
 
 # --- Equipo y Roles Predefinidos ---
@@ -1155,7 +1501,6 @@ def delete_cashier(
     if not member:
         raise HTTPException(status_code=404, detail="Integrante no encontrado")
 
-    # Conservar movimientos procesados por este usuario en la auditoría contable
     db.query(PointTransaction).filter(PointTransaction.processed_by == member.id).update({"processed_by": None})
 
     username_deleted = member.username
@@ -1165,7 +1510,45 @@ def delete_cashier(
     return {"status": "deleted", "id": staff_id}
 
 
-# --- Público / Cliente Final ---
+# --- Público / Cliente Final & Suscripción Push ---
+@app.get("/api/public/push/vapid-public-key")
+def get_vapid_public_key():
+    return {"public_key": os.getenv("VAPID_PUBLIC_KEY", "").strip()}
+
+
+@app.post("/api/public/cards/{qr_token}/push-subscribe")
+def subscribe_card_push(
+    qr_token: str,
+    payload: PushSubscribeRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    card = db.query(LoyaltyCard).filter(LoyaltyCard.qr_token == qr_token).first()
+    if not card:
+        raise HTTPException(status_code=404, detail="Tarjeta no encontrada")
+
+    clean_endpoint = payload.endpoint.strip()
+    existing = db.query(PushSubscription).filter(PushSubscription.endpoint == clean_endpoint).first()
+    ua = request.headers.get("user-agent", "")[:250]
+
+    if existing:
+        existing.customer_id = card.customer_id
+        existing.p256dh = payload.keys.p256dh
+        existing.auth = payload.keys.auth
+        existing.user_agent = ua
+    else:
+        db.add(PushSubscription(
+            customer_id=card.customer_id,
+            endpoint=clean_endpoint,
+            p256dh=payload.keys.p256dh,
+            auth=payload.keys.auth,
+            user_agent=ua,
+        ))
+
+    db.commit()
+    return {"status": "subscribed"}
+
+
 @app.get("/api/public/businesses/{slug}")
 def get_public_business(slug: str, db: Session = Depends(get_db)):
     biz = db.query(Business).filter(Business.slug == slug, Business.is_active == True).first()
@@ -1211,7 +1594,6 @@ def customer_access_init(payload: CustomerAuthInit, db: Session = Depends(get_db
         customer = db.query(EndCustomer).filter(EndCustomer.phone == clean_phone).first()
         now = datetime.now(timezone.utc)
 
-        # Cliente nuevo -> pedir nombre y creación de PIN de 4 dígitos
         if not customer:
             if not payload.full_name or not payload.pin:
                 return {"status": "NEEDS_REGISTER", "message": "Crea tu cuenta con nombre y PIN de 4 dígitos"}
@@ -1228,14 +1610,12 @@ def customer_access_init(payload: CustomerAuthInit, db: Session = Depends(get_db
             db.commit()
             return {"status": "READY", "qr_token": card.qr_token, "customer_id": str(customer.id)}
 
-        # Cliente existente -> exigir verificación con su PIN de 4 dígitos
         if customer.pin_locked_until and customer.pin_locked_until > now:
             raise HTTPException(status_code=423, detail="Tarjeta bloqueada 15 min por intentos fallidos.")
 
         if not payload.pin:
             return {"status": "NEEDS_PIN", "message": "Ingresa tu PIN de 4 dígitos para abrir tu tarjeta"}
 
-        # Si es un usuario antiguo creado antes de activar PIN, le asignamos el PIN que ingrese
         if not customer.pin_hash:
             if not re.fullmatch(r"\d{4}", payload.pin.strip()):
                 raise HTTPException(status_code=400, detail="El PIN debe tener exactamente 4 números")
@@ -1369,6 +1749,7 @@ def pos_lookup_card(
 def pos_process_transaction(
     payload: ScanTransactionRequest,
     request: Request,
+    background_tasks: BackgroundTasks,
     staff: AppUser = Depends(require_roles("merchant_owner", "store_manager", "supervisor", "cashier")),
     db: Session = Depends(get_db),
 ):
@@ -1396,10 +1777,10 @@ def pos_process_transaction(
                 raise HTTPException(status_code=400, detail="Ingresa una cantidad válida")
             earned = int(payload.quantity)
         else:
-            # Modo 'visit': usa la cantidad elegida en caja (ej. 1, 2, 3 sellos) o el valor por defecto del local
             multiplier = payload.quantity if (payload.quantity and payload.quantity >= 1) else 1
             earned = biz.points_per_unit * multiplier
 
+        prev_balance = card.points_balance
         card.points_balance += earned
         unit_label = "sellos" if biz.program_type == "stamps" else "puntos"
         tx = PointTransaction(
@@ -1413,7 +1794,38 @@ def pos_process_transaction(
         )
         db.add(tx)
         log_audit(db, request, "POINTS_EARNED", actor=staff, target_type="card", target_id=card.id, metadata={"amount": earned, "unit": unit_label})
+
+        # Detectar si acaba de desbloquear un premio para personalizar el push
+        newly_unlocked = (
+            db.query(Reward)
+            .filter(
+                Reward.business_id == biz.id,
+                Reward.is_active == True,
+                Reward.points_cost > prev_balance,
+                Reward.points_cost <= card.points_balance,
+            )
+            .order_by(Reward.points_cost.desc())
+            .first()
+        )
         db.commit()
+
+        push_title = f"+{earned} {unit_label} en {biz.name}"
+        if biz.program_type == "stamps" and card.points_balance >= biz.stamps_goal:
+            push_body = f"¡Completaste tu cuponera ({card.points_balance}/{biz.stamps_goal} sellos)! Ya puedes canjear tu premio en caja."
+        elif newly_unlocked:
+            push_body = f"¡Desbloqueaste \"{newly_unlocked.title}\"! Tienes {card.points_balance} {unit_label} disponibles."
+        else:
+            push_body = f"Tu nuevo saldo es de {card.points_balance} {unit_label}. ¡Gracias por tu visita!"
+
+        background_tasks.add_task(
+            _bg_notify_customer_earn,
+            str(card.customer_id),
+            push_title,
+            push_body,
+            f"/wallet/{card.qr_token}",
+            biz.logo_url,
+        )
+
         return {"new_balance": card.points_balance, "delta": earned, "unit_label": unit_label}
 
     reward = db.query(Reward).filter(
