@@ -20,6 +20,7 @@ import {
   Award,
   ChevronLeft,
   ChevronRight,
+  Loader2,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 
@@ -121,6 +122,7 @@ export default function CustomerPortalPage() {
   const [step, setStep] = useState('IDENTIFY'); // 'IDENTIFY' | 'REGISTER' | 'PIN' | 'OTP'
   const [otpCode, setOtpCode] = useState('');
   const [devOtp, setDevOtp] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   // Tarjeta activa (/wallet/:qrToken)
   const [cardData, setCardData] = useState(null);
@@ -205,6 +207,8 @@ export default function CustomerPortalPage() {
 
   const handleAccess = async (e) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
     setError('');
     const isPhone = bizInfo.business.verification_mode === 'phone';
     try {
@@ -232,11 +236,15 @@ export default function CustomerPortalPage() {
       }
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
     setError('');
     try {
       const res = await apiRequest('/api/public/customers/verify-otp', {
@@ -248,6 +256,8 @@ export default function CustomerPortalPage() {
       navigate(`/wallet/${res.qr_token}`);
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -257,14 +267,6 @@ export default function CustomerPortalPage() {
     const isStamps = b.program_type === 'stamps';
     const unitLabel = isStamps ? 'sellos' : 'pts';
     const stampsGoal = b.stamps_goal || 10;
-
-    // Cálculo compacto para cuponeras con topes altos (ej. 30 sellos)
-    const remainderStamps = card.points_balance % stampsGoal;
-    const isCycleComplete = card.points_balance > 0 && remainderStamps === 0;
-    const currentCycleStamps = isCycleComplete ? stampsGoal : remainderStamps;
-    const remainingToGoal = Math.max(0, stampsGoal - currentCycleStamps);
-    const stampProgressPct = Math.min(100, Math.round((currentCycleStamps / stampsGoal) * 100));
-    const visibleSlots = Math.min(stampsGoal, 10);
 
     const nextReward = rewards.find((r) => r.points_cost > card.points_balance) || rewards[rewards.length - 1];
     const progressPct = nextReward
@@ -792,7 +794,7 @@ export default function CustomerPortalPage() {
               <input
                 type={isPhone ? 'tel' : 'email'}
                 required
-                disabled={step === 'PIN' || step === 'REGISTER'}
+                disabled={submitting || step === 'PIN' || step === 'REGISTER'}
                 value={contact}
                 onChange={(e) => setContact(e.target.value)}
                 placeholder={isPhone ? '0981123456' : 'tu@correo.com'}
@@ -806,10 +808,11 @@ export default function CustomerPortalPage() {
                   <label className="text-xs text-slate-400">Es tu primera vez — ¿Cómo te llamas?</label>
                   <input
                     required
+                    disabled={submitting}
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Tu nombre completo"
-                    className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm"
+                    className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm disabled:opacity-60"
                   />
                 </div>
                 {isPhone && (
@@ -823,10 +826,11 @@ export default function CustomerPortalPage() {
                       pattern="\d{4}"
                       maxLength={4}
                       required
+                      disabled={submitting}
                       value={pin}
                       onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
                       placeholder="Ej. 2580"
-                      className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.5em]"
+                      className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.5em] disabled:opacity-60"
                     />
                   </div>
                 )}
@@ -845,23 +849,46 @@ export default function CustomerPortalPage() {
                   maxLength={4}
                   required
                   autoFocus
+                  disabled={submitting}
                   value={pin}
                   onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
                   placeholder="••••"
-                  className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.5em]"
+                  className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.5em] disabled:opacity-60"
                 />
               </div>
             )}
 
-            <button type="submit" className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-sm cursor-pointer">
-              {step === 'REGISTER' ? 'Crear mi Tarjeta Protegida' : step === 'PIN' ? 'Desbloquear mi Tarjeta' : 'Continuar'}
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-70 disabled:cursor-not-allowed text-slate-950 font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer transition"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>
+                    {step === 'REGISTER'
+                      ? 'Creando tarjeta...'
+                      : step === 'PIN'
+                        ? 'Verificando PIN...'
+                        : 'Verificando...'}
+                  </span>
+                </>
+              ) : step === 'REGISTER' ? (
+                'Crear mi Tarjeta Protegida'
+              ) : step === 'PIN' ? (
+                'Desbloquear mi Tarjeta'
+              ) : (
+                'Continuar'
+              )}
             </button>
 
             {step !== 'IDENTIFY' && (
               <button
                 type="button"
+                disabled={submitting}
                 onClick={() => { setStep('IDENTIFY'); setPin(''); setError(''); }}
-                className="w-full text-xs text-slate-400 hover:text-slate-200 py-1 cursor-pointer"
+                className="w-full text-xs text-slate-400 hover:text-slate-200 disabled:opacity-40 py-1 cursor-pointer"
               >
                 Usar otro número
               </button>
@@ -874,13 +901,25 @@ export default function CustomerPortalPage() {
             <input
               required
               maxLength={6}
+              disabled={submitting}
               value={otpCode}
               onChange={(e) => setOtpCode(e.target.value)}
               placeholder="123456"
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-center font-mono text-lg tracking-widest"
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-center font-mono text-lg tracking-widest disabled:opacity-60"
             />
-            <button type="submit" className="w-full bg-emerald-500 text-slate-950 font-semibold py-2.5 rounded-xl text-sm cursor-pointer">
-              Verificar y Abrir Tarjeta
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-70 disabled:cursor-not-allowed text-slate-950 font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer transition"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Verificando...</span>
+                </>
+              ) : (
+                'Verificar y Abrir Tarjeta'
+              )}
             </button>
           </form>
         )}
