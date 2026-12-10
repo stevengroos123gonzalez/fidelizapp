@@ -23,6 +23,7 @@ import {
   Loader2,
   Bell,
   BellRing,
+  ExternalLink,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 
@@ -37,42 +38,83 @@ function urlBase64ToUint8Array(base64String) {
   return outputArray;
 }
 
+function requestBrowserNotificationPermission() {
+  return new Promise((resolve) => {
+    try {
+      const result = Notification.requestPermission((permission) => resolve(permission));
+      if (result && typeof result.then === 'function') {
+        result.then(resolve).catch(() => resolve('denied'));
+      }
+    } catch {
+      resolve('denied');
+    }
+  });
+}
+
 function detectDeviceGuide(userAgent) {
   const ua = (userAgent || '').toLowerCase();
   const isIos = /iphone|ipad|ipod/.test(ua);
   const isAndroid = /android/.test(ua);
-  const isSafari = isIos && /safari/.test(ua) && !/crios|fxios|edgios|opios/.test(ua);
-  const isChromeAndroid = isAndroid && /chrome|crios/.test(ua) && !/edga|opr/.test(ua);
-  const isSamsungBrowser = isAndroid && /samsungbrowser/.test(ua);
+  const isInAppBrowser = /whatsapp|instagram|fban|fbav|fb_iab|line|tiktok|micromessenger|telegram/.test(ua);
+  const isSafari = isIos && /safari/.test(ua) && !/crios|fxios|edgios|opios/.test(ua) && !isInAppBrowser;
+  const isChromeAndroid = isAndroid && /chrome|crios/.test(ua) && !/edga|opr/.test(ua) && !isInAppBrowser;
+
+  if (isInAppBrowser) {
+    return {
+      platform: isIos ? 'ios-inapp' : 'android-inapp',
+      isInApp: true,
+      title: 'Abre primero en tu navegador',
+      subtitle: isIos
+        ? 'Estás dentro del navegador de WhatsApp/app. Ábrelo en Safari para poder guardarlo en tu inicio:'
+        : 'Estás dentro del navegador de una app. Ábrelo en Chrome para instalar tu tarjeta:',
+      steps: [
+        {
+          text: isIos
+            ? 'Toca el ícono de Safari (brújula) o el menú (⋯ / Compartir) en la esquina.'
+            : 'Toca el menú de tres puntos (⋮) arriba a la derecha.',
+          badge: isIos ? 'Abrir en Safari' : 'Abrir en Chrome',
+          icon: ExternalLink,
+        },
+        {
+          text: isIos
+            ? 'Ya en Safari, toca Compartir y luego "Agregar a inicio".'
+            : 'Ya en Chrome, toca (⋮) y luego "Agregar a la pantalla principal".',
+          badge: 'Agregar a inicio',
+          icon: PlusSquare,
+        },
+      ],
+    };
+  }
 
   if (isIos) {
     return {
       platform: 'ios',
-      title: 'Guardar en tu iPhone o iPad',
+      isInApp: false,
+      title: 'Guardar tarjeta en tu iPhone',
       subtitle: isSafari
-        ? 'Agrega un acceso directo desde Safari para abrir tu tarjeta al instante:'
-        : 'Para agregar a inicio en iPhone, abre este enlace en Safari o usa el menú de compartir:',
+        ? 'Sigue estos 2 pasos en Safari para tener tu tarjeta como app en tu pantalla:'
+        : 'Para crear un acceso directo en iPhone, abre este enlace en Safari:',
       steps: isSafari
         ? [
             {
-              text: 'Toca el botón Compartir en la barra inferior de Safari.',
+              text: 'Toca el botón Compartir (cuadro con flecha hacia arriba) en la barra de Safari.',
               badge: 'Compartir',
               icon: Share,
             },
             {
-              text: 'Desliza y selecciona "Agregar a inicio".',
+              text: 'Desliza hacia abajo, elige "Agregar a inicio" y pulsa "Agregar".',
               badge: 'Agregar a inicio',
               icon: PlusSquare,
             },
           ]
         : [
             {
-              text: 'Abre esta página en Safari o toca el botón Compartir de tu navegador.',
-              badge: 'Safari / Compartir',
+              text: 'Copia el enlace o toca Compartir y elige "Abrir en Safari".',
+              badge: 'Safari',
               icon: Compass,
             },
             {
-              text: 'Selecciona "Agregar a inicio" para fijar el acceso en tu pantalla.',
+              text: 'En Safari, toca Compartir y selecciona "Agregar a inicio".',
               badge: 'Agregar a inicio',
               icon: PlusSquare,
             },
@@ -83,21 +125,20 @@ function detectDeviceGuide(userAgent) {
   if (isAndroid) {
     return {
       platform: 'android',
-      title: 'Guardar en tu celular Android',
-      subtitle: isSamsungBrowser
-        ? 'Instala o ancla tu tarjeta desde Samsung Internet:'
-        : isChromeAndroid
-          ? 'Crea un acceso directo desde Chrome para tener tu tarjeta siempre a mano:'
-          : 'Agrega tu tarjeta a la pantalla principal desde tu navegador Android:',
+      isInApp: false,
+      title: 'Guardar tarjeta en tu Android',
+      subtitle: isChromeAndroid
+        ? 'Crea un acceso directo en tu pantalla principal con 2 toques:'
+        : 'Agrega tu tarjeta a la pantalla principal desde tu navegador:',
       steps: [
         {
-          text: 'Toca el menú de tres puntos (⋮) en la esquina superior o inferior del navegador.',
+          text: 'Toca el menú de tres puntos (⋮) en la esquina superior derecha.',
           badge: 'Menú (⋮)',
           icon: MoreVertical,
         },
         {
-          text: 'Toca "Agregar a la pantalla principal" o "Instalar aplicación".',
-          badge: 'Pantalla principal',
+          text: 'Selecciona "Agregar a la pantalla principal" o "Instalar aplicación".',
+          badge: 'Agregar a inicio',
           icon: PlusSquare,
         },
       ],
@@ -106,16 +147,17 @@ function detectDeviceGuide(userAgent) {
 
   return {
     platform: 'other',
+    isInApp: false,
     title: 'Guardar acceso rápido',
-    subtitle: 'Guarda el enlace de tu tarjeta o añádela a marcadores para abrirla cuando quieras:',
+    subtitle: 'Guarda el enlace directo de tu tarjeta para abrirla al instante en caja:',
     steps: [
       {
-        text: 'Copia el enlace directo de tu tarjeta o usa el menú de tu navegador.',
-        badge: 'Enlace directo',
+        text: 'Copia el enlace de tu tarjeta o guárdalo en marcadores.',
+        badge: 'Copiar enlace',
         icon: Copy,
       },
       {
-        text: 'Ábrelo en tu celular cada vez que vayas a caja para sumar o canjear.',
+        text: 'Ábrelo en tu celular cada vez que vayas a sumar o canjear.',
         badge: 'Listo en caja',
         icon: Smartphone,
       },
@@ -151,6 +193,7 @@ export default function CustomerPortalPage() {
   // PWA / Guardar en teléfono + Notificaciones Push
   const [deferredPrompt, setDeferredPrompt] = useState(null);
   const [showInstallGuide, setShowInstallGuide] = useState(false);
+  const [installGuideReason, setInstallGuideReason] = useState('install'); // 'install' | 'push_ios'
   const [copied, setCopied] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
 
@@ -162,7 +205,7 @@ export default function CustomerPortalPage() {
   const [pushFeedback, setPushFeedback] = useState('');
 
   const deviceGuide = detectDeviceGuide(window.navigator.userAgent);
-  const isIosDevice = deviceGuide.platform === 'ios';
+  const isIosDevice = deviceGuide.platform === 'ios' || deviceGuide.platform === 'ios-inapp';
 
   useEffect(() => {
     const standalone =
@@ -178,12 +221,70 @@ export default function CustomerPortalPage() {
     return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
   }, []);
 
+  // Si alguien entra a "/" sin slug ni token, redirigir automáticamente a su última tarjeta guardada
+  useEffect(() => {
+    if (!slug && !qrToken) {
+      const lastToken = localStorage.getItem('last_wallet_token');
+      if (lastToken) {
+        navigate(`/wallet/${lastToken}`, { replace: true });
+      }
+    }
+  }, [slug, qrToken, navigate]);
+
+  // Actualizar dinámicamente el manifest.json con el start_url exacto de /wallet/:qrToken
+  // Esto garantiza que "Agregar a Inicio" en iOS y Android guarde el link de la tarjeta y no "/"
+  useEffect(() => {
+    if (!qrToken || !cardData?.business) return;
+    const biz = cardData.business;
+    const origin = window.location.origin;
+    const walletUrl = `${origin}/wallet/${qrToken}`;
+
+    document.title = `${biz.name} — Tarjeta Digital`;
+
+    const dynamicManifest = {
+      name: `${biz.name} — FidelizApp`,
+      short_name: biz.name.slice(0, 14),
+      description: `Tarjeta digital de ${biz.name}`,
+      start_url: walletUrl,
+      scope: `${origin}/`,
+      display: 'standalone',
+      background_color: biz.card_bg_color || '#060911',
+      theme_color: biz.card_bg_color || '#060911',
+      icons: [
+        {
+          src: `${origin}/favicon.png`,
+          sizes: '192x192',
+          type: 'image/png',
+        },
+        {
+          src: `${origin}/favicon.png`,
+          sizes: '512x512',
+          type: 'image/png',
+        },
+      ],
+    };
+
+    const encoded = encodeURIComponent(JSON.stringify(dynamicManifest));
+    const dataUri = `data:application/manifest+json;charset=utf-8,${encoded}`;
+
+    let linkEl = document.getElementById('app-manifest');
+    if (!linkEl) {
+      linkEl = document.createElement('link');
+      linkEl.id = 'app-manifest';
+      linkEl.rel = 'manifest';
+      document.head.appendChild(linkEl);
+    }
+    linkEl.setAttribute('href', dataUri);
+  }, [qrToken, cardData]);
+
   // Verificar si este navegador ya tiene una suscripción push activa
   useEffect(() => {
     if (!qrToken) return;
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
 
-    navigator.serviceWorker.ready
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then(() => navigator.serviceWorker.ready)
       .then((reg) => reg.pushManager.getSubscription())
       .then((sub) => {
         if (sub) {
@@ -242,33 +343,59 @@ export default function CustomerPortalPage() {
       setDeferredPrompt(null);
       return;
     }
+    setInstallGuideReason('install');
     setShowInstallGuide(true);
+  };
+
+  const handleNativeShare = async () => {
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: cardData?.business?.name || 'Mi Tarjeta Digital',
+          url: window.location.href,
+        });
+      } catch {
+        // Usuario canceló la hoja de compartir
+      }
+    } else {
+      handleCopyLink();
+    }
   };
 
   const handleEnablePush = async () => {
     if (subscribingPush) return;
     setPushFeedback('');
 
-    // En iPhone/iPad Safari requiere haber agregado la app a inicio primero
-    if (isIosDevice && !isStandalone && !('PushManager' in window)) {
+    // En iPhone/iPad, Apple exige abrir la app desde el ícono de inicio para mostrar el permiso nativo
+    if (isIosDevice && !isStandalone) {
+      setInstallGuideReason('push_ios');
       setShowInstallGuide(true);
       return;
     }
 
-    if (!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') {
-      setPushFeedback('Tu navegador actual no soporta notificaciones push.');
+    if (typeof Notification === 'undefined' || !('serviceWorker' in navigator)) {
+      setPushFeedback('Tu navegador actual no soporta notificaciones push. Ábrelo en Chrome o Safari.');
       return;
     }
 
     setSubscribingPush(true);
     try {
-      const permission = await Notification.requestPermission();
+      // 1. Solicitar permiso inmediatamente dentro del gesto de clic para que el navegador muestre el diálogo nativo
+      const permission = await requestBrowserNotificationPermission();
       setPushPermission(permission);
 
       if (permission !== 'granted') {
-        setPushFeedback('Permiso denegado. Habilita las notificaciones en los ajustes de tu navegador.');
+        setPushFeedback(
+          isIosDevice
+            ? 'El permiso está bloqueado. Actívalo en Ajustes > Notificaciones > FidelizApp.'
+            : 'Permiso bloqueado en el navegador. Toca el ícono de configuración junto a la URL, permite las notificaciones y pulsa Reintentar.'
+        );
         return;
       }
+
+      // 2. Registrar Service Worker y obtener clave pública VAPID
+      const registration = await navigator.serviceWorker.register('/sw.js');
+      await navigator.serviceWorker.ready;
 
       let publicKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY || '').trim();
       if (!publicKey) {
@@ -280,7 +407,7 @@ export default function CustomerPortalPage() {
         return;
       }
 
-      const registration = await navigator.serviceWorker.ready;
+      // 3. Crear o recuperar suscripción PushManager y guardarla en el backend
       let subscription = await registration.pushManager.getSubscription();
       if (!subscription) {
         subscription = await registration.pushManager.subscribe({
@@ -665,20 +792,26 @@ export default function CustomerPortalPage() {
                   className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                     pushSubscribed
                       ? 'bg-emerald-500/15 text-emerald-400'
-                      : 'bg-sky-500/15 text-sky-400'
+                      : pushPermission === 'denied'
+                        ? 'bg-amber-500/15 text-amber-400'
+                        : 'bg-sky-500/15 text-sky-400'
                   }`}
                 >
                   {pushSubscribed ? <BellRing className="w-4 h-4" /> : <Bell className="w-4 h-4" />}
                 </div>
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-slate-100">
-                    {pushSubscribed ? 'Notificaciones activadas' : 'Avisos de puntos y premios'}
+                    {pushSubscribed
+                      ? 'Notificaciones activadas'
+                      : pushPermission === 'denied'
+                        ? 'Notificaciones bloqueadas'
+                        : 'Avisos de puntos y premios'}
                   </div>
                   <div className="text-[11px] text-slate-400 leading-snug">
                     {pushSubscribed
                       ? 'Te avisaremos cuando sumes en caja o tengas un premio.'
                       : isIosDevice && !isStandalone
-                        ? 'En iPhone, primero guarda la tarjeta en inicio para activar avisos.'
+                        ? 'Guarda la tarjeta en tu inicio primero para recibir avisos en tu iPhone.'
                         : 'Entérate al instante cuando sumes o desbloquees premios.'}
                   </div>
                 </div>
@@ -693,12 +826,18 @@ export default function CustomerPortalPage() {
                   type="button"
                   disabled={subscribingPush}
                   onClick={handleEnablePush}
-                  className="px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-semibold text-xs flex items-center gap-1.5 shrink-0 cursor-pointer transition"
+                  className={`px-3.5 py-2 rounded-xl disabled:opacity-60 font-semibold text-xs flex items-center gap-1.5 shrink-0 cursor-pointer transition ${
+                    pushPermission === 'denied'
+                      ? 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                      : 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+                  }`}
                 >
                   {subscribingPush ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" /> Activando...
                     </>
+                  ) : pushPermission === 'denied' ? (
+                    'Reintentar'
                   ) : (
                     'Activar'
                   )}
@@ -708,7 +847,7 @@ export default function CustomerPortalPage() {
 
             {pushFeedback && (
               <p
-                className={`text-[11px] rounded-xl px-3 py-2 ${
+                className={`text-[11px] rounded-xl px-3 py-2 leading-relaxed ${
                   pushSubscribed || pushPermission === 'granted'
                     ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20'
                     : 'bg-amber-500/10 text-amber-300 border border-amber-500/20'
@@ -855,7 +994,7 @@ export default function CustomerPortalPage() {
           </div>
         </div>
 
-        {/* GUÍA ADAPTATIVA POR SISTEMA OPERATIVO */}
+        {/* GUÍA RÁPIDA Y CLARA PARA AGREGAR A INICIO */}
         {showInstallGuide && (
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-4">
             <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-6 space-y-4 shadow-2xl">
@@ -869,7 +1008,15 @@ export default function CustomerPortalPage() {
                   <X className="w-5 h-5" />
                 </button>
               </div>
+
+              {installGuideReason === 'push_ios' && (
+                <div className="p-3 rounded-2xl bg-sky-500/10 border border-sky-500/25 text-xs text-sky-200 leading-relaxed">
+                  En iPhone, iOS requiere que primero guardes la tarjeta en tu pantalla de inicio. Al abrirla desde el ícono podrás activar las notificaciones.
+                </div>
+              )}
+
               <p className="text-xs text-slate-300 leading-relaxed">{deviceGuide.subtitle}</p>
+
               <ol className="space-y-3 text-xs text-slate-200 bg-slate-950 border border-slate-800 rounded-2xl p-4">
                 {deviceGuide.steps.map((st, idx) => {
                   const StepIcon = st.icon;
@@ -888,6 +1035,18 @@ export default function CustomerPortalPage() {
                   );
                 })}
               </ol>
+
+              {/* Botón directo para abrir la hoja de Compartir nativa del celular */}
+              {typeof navigator !== 'undefined' && navigator.share && !deviceGuide.isInApp && (
+                <button
+                  type="button"
+                  onClick={handleNativeShare}
+                  className="w-full bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold py-2.5 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer transition"
+                >
+                  <Share className="w-4 h-4" /> Abrir menú Compartir ahora
+                </button>
+              )}
+
               <div className="flex gap-2">
                 <button
                   type="button"
@@ -895,14 +1054,14 @@ export default function CustomerPortalPage() {
                   className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied ? 'Enlace copiado' : 'Copiar enlace'}
+                  {copied ? 'Link copiado' : 'Copiar link'}
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowInstallGuide(false)}
                   className="flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold py-2.5 rounded-xl text-xs cursor-pointer"
                 >
-                  Listo
+                  Entendido
                 </button>
               </div>
             </div>

@@ -554,6 +554,7 @@ export default function MerchantDashboard() {
   const [custModalData, setCustModalData] = useState({ items: [], total: 0, total_pages: 1 });
   const [loadingCustModal, setLoadingCustModal] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
+  const [loadingBusiness, setLoadingBusiness] = useState(false);
 
   const notify = (text) => {
     setToast(text);
@@ -566,6 +567,23 @@ export default function MerchantDashboard() {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
   }, []);
+
+  // Si tras iniciar sesión todavía no está cargado `business` en contexto, obtenerlo desde /api/auth/me
+  useEffect(() => {
+    if (!business && user) {
+      setLoadingBusiness(true);
+      apiRequest('/api/auth/me')
+        .then((res) => {
+          if (res?.business) {
+            setBusiness(res.business);
+          } else {
+            setError('No se encontró un comercio asociado a este usuario.');
+          }
+        })
+        .catch((err) => setError(err.message))
+        .finally(() => setLoadingBusiness(false));
+    }
+  }, [business, user, setBusiness]);
 
   useEffect(() => {
     if (business) {
@@ -582,11 +600,13 @@ export default function MerchantDashboard() {
         amount_step: Number(business.amount_step),
         verification_mode: 'phone',
       });
-      apiRequest('/api/merchant/overview').then(setOverview);
-      apiRequest('/api/merchant/rewards').then(setRewards);
-      apiRequest('/api/merchant/customers?all_records=true').then((res) => setAllCustomers(res.items || []));
+      apiRequest('/api/merchant/overview').then(setOverview).catch((err) => setError(err.message));
+      apiRequest('/api/merchant/rewards').then(setRewards).catch((err) => setError(err.message));
+      apiRequest('/api/merchant/customers?all_records=true')
+        .then((res) => setAllCustomers(res.items || []))
+        .catch(() => {});
       if (canManageAll) {
-        apiRequest('/api/merchant/cashiers').then(setCashiers);
+        apiRequest('/api/merchant/cashiers').then(setCashiers).catch((err) => setError(err.message));
       }
     }
   }, [business, canManageAll]);
@@ -705,7 +725,33 @@ export default function MerchantDashboard() {
     }
   };
 
-  if (!form) return null;
+  if (!form) {
+    return (
+      <div className="min-h-screen bg-[#060911] text-slate-100 flex items-center justify-center p-6">
+        <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 max-w-sm w-full text-center space-y-3">
+          {error ? (
+            <>
+              <p className="text-xs text-red-300">{error}</p>
+              <button
+                type="button"
+                onClick={logout}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-medium cursor-pointer"
+              >
+                Volver a iniciar sesión
+              </button>
+            </>
+          ) : (
+            <>
+              <Loader2 className="w-6 h-6 animate-spin text-emerald-400 mx-auto" />
+              <p className="text-xs text-slate-300">
+                {loadingBusiness ? 'Cargando datos del comercio...' : 'Preparando panel...'}
+              </p>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   const isStamps = form.program_type === 'stamps';
   const unitPlural = isStamps ? 'sellos' : 'pts';
